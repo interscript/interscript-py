@@ -1,0 +1,45 @@
+"""Vendor provenance of ``engine_capi.wasm`` — interscript-py#59.
+
+Rebuild ONLY from the commit below, with the one build path of
+interscript-rs, and re-verify every field before replacing the module:
+
+    git clone https://github.com/interscript/interscript-rs
+    cd interscript-rs && git checkout b6811e6042196aa26106f30eb59377952b8dda27
+    tools/wasm/build.sh out            # rustc 1.98.0, wasm-opt 117
+    cp out/capi/engine_capi.wasm <this directory>
+    python -m pytest tests/test_wasm_host.py -k provenance
+
+The sha256 is asserted by ``tests/test_wasm_host.py`` and by the
+``wasm-parity`` CI job; the parity record below is what the module did
+on the rs golden capture over the maps release named.
+"""
+
+# The module
+repo: https://github.com/interscript/interscript-rs
+commit: b6811e6042196aa26106f30eb59377952b8dda27
+crate: interscript 0.4.2
+artifact: capi/engine_capi.wasm
+build: tools/wasm/build.sh (cargo build --release --target wasm32-unknown-unknown --lib --no-default-features --features capi; wasm-opt -Oz)
+rustc: 1.98.0 (88d9e12ae 2026-08-18)
+wasm-opt: binaryen version 117
+built: 2026-12-03
+size: 2535491
+sha256: 067dfb7db5ec31473ed1300cfe94481976966fa6425924f2b91a9748c13a2667
+
+# The import object the host must satisfy (all wasm-bindgen runtime,
+# reached from the C exports: getRandomValues only, once per engine)
+imports: __wbindgen_externref_xform__::__wbindgen_externref_statics_end
+imports: __wbindgen_externref_xform__::__wbindgen_externref_table_grow
+imports: __wbindgen_externref_xform__::__wbindgen_externref_table_set_null
+imports: __wbindgen_placeholder__::__wbg_getRandomValues_5d8c030b527203a6
+imports: __wbindgen_placeholder__::__wbindgen_describe
+imports: __wbindgen_placeholder__::__wbindgen_object_drop_ref
+exports: 17 (iscrs_*)
+
+# The parity record of THIS module over the rs golden capture
+# (interscript-rs tests/golden/isc-wf0.jsonl at the commit above) on the
+# maps release below, through wasmtime-py — tests_parity/.
+wasmtime: 51.0.0
+maps: interscript-maps-isc-3.3.2.tar.gz (sha256 0e932164710ca990870f0101b1ab060a9dd790fa19127dd506d3bf984af3ad1b)
+golden: isc-wf0.jsonl (16322 rows, 453 maps)
+golden_deltas: pending

@@ -2,14 +2,29 @@
 
 Public API (compatible with the pre-compiled module interface):
     map_exist(name), map_list(), load_map(name), transliterate(name, text)
+
+Two engines sit behind ``load_map``/``transliterate``, selected per
+call by ``load_map(..., engine=...)`` or by the module default
+(``default_engine()``):
+
+* ``"re"`` — the regex executor over the in-package ISC/IMP parsers
+  (``engine.py``, ``isc.py``, ``parser.py``).
+* ``"wasm"`` — the interscript-rs engine embedded through wasmtime
+  (``interscript.wasm``): the same engine every other runtime runs, the
+  map sources parsed inside the module. Needs the ``wasm`` extra.
 """
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .engine import Engine, ExecutionError
 from .parser import parse_file
+
+if TYPE_CHECKING:  # wasmtime is an extra; the wasm package imports lazily
+    from .wasm import LoadedMap
 
 __all__ = [
     "map_exist", "map_list", "load_map", "unload_map", "transliterate",
@@ -22,6 +37,37 @@ _load_paths: list[Path] = (
     else []
 )
 _cache: dict[str, Engine] = {}
+
+#: The engines ``load_map`` can run on.
+ENGINES = ("re", "wasm")
+# The engine behind load_map()/transliterate() when a call does not
+# choose one. The regex executor stays the default until the wasm
+# engine's parity record is accepted (interscript-py#59); the flip is
+# a one-line change here.
+_DEFAULT_ENGINE = "re"
+# One wasm engine per thread (an instance is single-threaded); the
+# compiled module is shared process-wide.
+_wasm_local = threading.local()
+
+
+def default_engine() -> str:
+    """The engine ``load_map``/``transliterate`` use when a call does
+    not name one."""
+    return _DEFAULT_ENGINE
+
+
+def _wasm_loader():
+    loader = getattr(_wasm_local, "loader", None)
+    if loader is None:
+        try:
+            from .wasm import MapLoader, WasmEngine
+        except ImportError as e:  # pragma: no cover - exercised without the extra
+            raise ImportError(
+                'the wasm engine needs wasmtime-py: pip install "interscript[wasm]"'
+            ) from e
+        loader = MapLoader(WasmEngine(), lambda: _load_paths)
+        _wasm_local.loader = loader
+    return loader
 
 
 def add_load_path(path: str | Path) -> None:
@@ -54,11 +100,30 @@ def map_list() -> list[str]:
 def unload_map(map_name: str) -> None:
     """Drop a cached engine. Callers that regenerate a map under the
     same name (the Ruby bridge's synthetic documents) must evict the
-    stale engine."""
+    stale engine. On the wasm engine the built map stays in the module
+    (it cannot unload); the next load re-reads the file and replaces it."""
     _cache.pop(map_name, None)
+    loader = getattr(_wasm_local, "loader", None)
+    if loader is not None:
+        loader.evict(map_name)
 
 
-def load_map(map_name: str, on_unsupported: str = "raise") -> Engine:
+def load_map(
+    map_name: str, on_unsupported: str = "raise", engine: str | None = None
+) -> Engine | LoadedMap:
+    """Parse, build and cache a map; returns an object with
+    ``transliterate(text, language=...)``.
+
+    ``engine`` selects the engine for this call (``"re"`` or ``"wasm"``,
+    see ``ENGINES``); ``None`` is the module default. ``on_unsupported``
+    is the regex executor's knob (``"raise"``/``"skip"``); the wasm
+    engine has no skip mode — an unsupported construct is a load error
+    there whatever the flag says."""
+    kind = default_engine() if engine is None else engine
+    if kind not in ENGINES:
+        raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
+    if kind == "wasm":
+        return _wasm_loader().load(map_name)
     if map_name in _cache:
         return _cache[map_name]
     path = _find_map(map_name)
@@ -80,7 +145,11 @@ def load_map(map_name: str, on_unsupported: str = "raise") -> Engine:
 
 
 def transliterate(
-    id: str, text: str, index_url: str | None = None, language: str | None = None
+    id: str,
+    text: str,
+    index_url: str | None = None,
+    language: str | None = None,
+    engine: str | None = None,
 ) -> str:
     """Unified conversion surface: map ids run the rule engine; model
     ids resolve through the interscript-ml index and run the neural
@@ -88,9 +157,10 @@ def transliterate(
 
     ``language`` is the ISC-WF-1 W3 selection: a `when`-guarded rule
     fires only under a language the map declares (spec §5.1); any other
-    selection — like none — leaves every guard inert."""
+    selection — like none — leaves every guard inert. ``engine`` picks
+    the rule engine for a map id (``load_map``)."""
     if map_exist(id):
-        return load_map(id).transliterate(text, language=language)
+        return load_map(id, engine=engine).transliterate(text, language=language)
     try:
         from interscript.ml import Model, PlaneModel
         from interscript.ml.registry import RegistryError, load_index, resolve
