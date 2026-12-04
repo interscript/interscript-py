@@ -8,7 +8,8 @@ run, compiled to wasm32-unknown-unknown with its C ABI
 package is a HOST over it — the import object, the memory contract, the
 status codes, a loader — and holds no engine logic of its own.
 
-Requires the ``wasmtime`` package (``pip install interscript[wasm]``).
+Requires ``wasmtime`` (a dependency of interscript); this is the
+facade's default engine (``interscript.load_map``/``transliterate``).
 
     from interscript.wasm import WasmEngine, MapLoader
 
@@ -18,8 +19,6 @@ Requires the ``wasmtime`` package (``pip install interscript[wasm]``).
 
     loader = MapLoader(engine, [Path(".../maps/maps")])   # + its ../libs
     loader.load("iso-rus-Cyrl-Latn-9-2026").transliterate("Кириллица")
-
-The facade wires this up: ``interscript.load_map(name, engine="wasm")``.
 """
 
 from .host import (

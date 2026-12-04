@@ -34,10 +34,14 @@ import pytest
 
 from tests_parity import helpers as H
 
-pytestmark = pytest.mark.skipif(
-    not (H.sources_available() and H.golden_rows()),
-    reason="maps release / rs golden capture not present",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not (H.sources_available() and H.golden_rows()),
+        reason="maps release / rs golden capture not present",
+    ),
+    # The regex executor leg selects the deprecated engine explicitly.
+    pytest.mark.filterwarnings("ignore:the regex executor:DeprecationWarning"),
+]
 
 
 def _rows() -> list[H.GoldenRow]:
@@ -144,3 +148,27 @@ def test_re_executor_matches_the_wasm_engine(wasm_loaded) -> None:
         # The measurement is the record; what must hold is that the leg
         # ran to the end over real rows on a real engine.
         assert len(wasm_loaded) > 0
+
+
+@pytest.mark.skipif(not H.FULL, reason="the whole-corpus leg: PARITY_FULL=1 (nightly/dispatch)")
+def test_embedded_tests_through_the_wasm_engine(wasm_loaded) -> None:
+    """Every loaded map's own embedded tests through the wasm engine
+    (``iscrs_run_map_tests``) — the coverage number the README states,
+    measured, not claimed. Reported, not gated."""
+    loader = H.facade._wasm_loader()
+    maps = passed = failed = 0
+    failing: list[str] = []
+    for name in wasm_loaded:
+        report = loader.engine.run_map_tests(name)
+        if not report["passed"] and not report["failed"]:
+            continue  # a library: nothing to test
+        maps += 1
+        passed += report["passed"]
+        failed += report["failed"]
+        if report["failed"]:
+            failing.append(f"{name} ({report['failed']})")
+    print(
+        f"[engine-parity] embedded tests through the wasm engine: {maps} maps, "
+        f"{passed} passed, {failed} failed; maps with failures: {failing}"
+    )
+    assert maps > 400

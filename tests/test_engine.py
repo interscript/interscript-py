@@ -6,6 +6,16 @@ import interscript
 from interscript.engine import Engine, ExecutionError
 from interscript.parser import parse_imp
 
+# This module is the regex executor's own suite (its expression layer,
+# its compile rules), pinned to it explicitly: the wasm engine is the
+# facade's default, and the deprecated executor announces itself.
+pytestmark = pytest.mark.filterwarnings("ignore:the regex executor:DeprecationWarning")
+
+
+def re_transliterate(name: str, text: str, **kwargs) -> str:
+    """The facade on the regex executor."""
+    return interscript.transliterate(name, text, engine="re", **kwargs)
+
 SAMPLE = """
 metadata {
   authority_id: test
@@ -33,7 +43,7 @@ if os.environ.get("INTERSCRIPT_MAPS_PATH"):
 def _load(name: str, on_unsupported: str = "raise") -> Engine:
     interscript.interscript._load_paths.clear()
     interscript.add_load_path(MAPS)
-    return interscript.load_map(name, on_unsupported=on_unsupported)
+    return interscript.load_map(name, on_unsupported=on_unsupported, engine="re")
 
 
 def test_parse_metadata_and_tests():
@@ -106,7 +116,7 @@ def test_real_greek_map_dependency_runs():
 
 def test_engine_separate_and_title_case():
     import tempfile, os, sys
-    from interscript import add_load_path, transliterate
+    from interscript import add_load_path
 
     d = tempfile.mkdtemp()
     open(os.path.join(d, "ops.isc"), "w").write(
@@ -117,7 +127,7 @@ def test_engine_separate_and_title_case():
         "}\n"
     )
     add_load_path(d)
-    assert transliterate("ops", "こんいちは") == "こ|ん|い|ち|は"
+    assert re_transliterate("ops", "こんいちは") == "こ|ん|い|ち|は"
 
     open(os.path.join(d, "tc.isc"), "w").write(
         'system "tc" {\n'
@@ -126,8 +136,8 @@ def test_engine_separate_and_title_case():
         "  }\n"
         "}\n"
     )
-    assert transliterate("tc", "hello world") == "Hello world"
-    assert transliterate("tc", "hello world\nhello hello") == "Hello world\nHello hello"
+    assert re_transliterate("tc", "hello world") == "Hello world"
+    assert re_transliterate("tc", "hello world\nhello hello") == "Hello world\nHello hello"
 
 
 def test_parallel_selection_matches_ruby_max_length():
@@ -177,7 +187,7 @@ def test_not_guards_are_match_constraints_not_sort_keys_only():
     shape: mas'alah keeps the hamza mark only because أ+fatḥa -> 'a'
     declines when ة/ل FOLLOWS (not_after is following context)."""
     import tempfile, os
-    from interscript import add_load_path, transliterate
+    from interscript import add_load_path
 
     d = tempfile.mkdtemp()
     open(os.path.join(d, "ng.isc"), "w").write(
@@ -202,11 +212,11 @@ def test_not_guards_are_match_constraints_not_sort_keys_only():
     )
     add_load_path(d)
     # not_after: "xy" followed by a/b declines -> bare x rule fires.
-    assert transliterate("ng", "xya") == "Qya"
-    assert transliterate("ng", "xyc") == "Ac"
+    assert re_transliterate("ng", "xya") == "Qya"
+    assert re_transliterate("ng", "xyc") == "Ac"
     # not_before: "zw" preceded by p/q declines.
-    assert transliterate("ng", "pzw") == "pZw"
-    assert transliterate("ng", "czw") == "cB"
+    assert re_transliterate("ng", "pzw") == "pZw"
+    assert re_transliterate("ng", "czw") == "cB"
 
 
 def test_any_list_alternatives_are_full_expressions():
@@ -236,7 +246,7 @@ def test_before_guard_over_alternation_of_anchor_and_literal():
     fixed-width lookbehinds; Ruby's Onigmo does not, so the branches are
     distributed: (?<=A|B) == (?:(?<=A)|(?<=B))."""
     import tempfile, os
-    from interscript import add_load_path, transliterate
+    from interscript import add_load_path
 
     d = tempfile.mkdtemp()
     open(os.path.join(d, "lb.isc"), "w").write(
@@ -253,16 +263,16 @@ def test_before_guard_over_alternation_of_anchor_and_literal():
         "}\n"
     )
     add_load_path(d)
-    assert transliterate("lb", "x") == "X"
-    assert transliterate("lb", "a x") == "a X"
-    assert transliterate("lb", "ax") == "ax"
+    assert re_transliterate("lb", "x") == "X"
+    assert re_transliterate("lb", "a x") == "a X"
+    assert re_transliterate("lb", "ax") == "ax"
 
 
 def test_maybe_accepts_full_expressions():
     """alalc-aze / odni-pus: from maybe(any("ab")) + "c" — maybe over a
     character class, which the renderer rejected as non-string."""
     import tempfile, os
-    from interscript import add_load_path, transliterate
+    from interscript import add_load_path
 
     d = tempfile.mkdtemp()
     open(os.path.join(d, "mb.isc"), "w").write(
@@ -278,12 +288,12 @@ def test_maybe_accepts_full_expressions():
         "}\n"
     )
     add_load_path(d)
-    assert transliterate("mb", "c") == "Q"
-    assert transliterate("mb", "ac") == "Q"
-    assert transliterate("mb", "bc") == "Q"
+    assert re_transliterate("mb", "c") == "Q"
+    assert re_transliterate("mb", "ac") == "Q"
+    assert re_transliterate("mb", "bc") == "Q"
     # empty maybe + "c" still matches the bare c (Ruby parallel
     # semantics: the rule consumes just "c" here).
-    assert transliterate("mb", "dc") == "dQ"
+    assert re_transliterate("mb", "dc") == "dQ"
 
 
 @pytest.mark.skipif(not MAPS.is_dir(), reason="interscript maps repo not present")
