@@ -1,83 +1,49 @@
-"""Interscript Python runtime — the wasm map engine, the regex executor opt-in.
+"""Interscript Python runtime — the wasm map engine behind a load-path loader.
 
 Public API (compatible with the pre-compiled module interface):
     map_exist(name), map_list(), load_map(name), transliterate(name, text)
 
-Two engines sit behind ``load_map``/``transliterate``, selected per
-call by ``load_map(..., engine=...)`` or by the module default
-(``default_engine()`` — ``$INTERSCRIPT_ENGINE``, else ``"wasm"``):
-
-* ``"wasm"`` — the interscript-rs engine embedded through wasmtime
-  (``interscript.wasm``): the same engine every other runtime runs, the
-  map sources parsed inside the module. The default.
-* ``"re"`` — DEPRECATED: the regex executor over the in-package ISC/IMP
-  parsers (``engine.py``, ``isc.py``, ``parser.py``). Byte-identical to
-  the wasm engine on the rs golden capture (tests_parity/); kept as an
-  explicit opt-in (``engine="re"`` or ``INTERSCRIPT_ENGINE=re``) and
-  scheduled for removal.
+One engine: interscript-rs embedded through wasmtime (``interscript.wasm``),
+the same engine every other runtime runs. This module is the facade —
+the load paths, the per-thread engine, the name cache — and holds no
+engine logic. (The regex executor that preceded it was deprecated in
+favor of this engine after a byte-exact parity record on the whole rs
+golden capture, and removed; ``on_unsupported``/``engine`` survive on the
+signatures so calls written for it keep working.)
 """
 from __future__ import annotations
 
 import os
 import threading
-import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from .engine import Engine, ExecutionError
-from .parser import parse_file
-
-if TYPE_CHECKING:  # wasmtime is a core dependency; the wasm package imports lazily
-    from .wasm import LoadedMap
+from .wasm import WasmEngineError
+from .wasm.loader import library_dirs, list_sources, locate
 
 __all__ = [
     "map_exist", "map_list", "load_map", "unload_map", "transliterate",
-    "Engine", "ExecutionError", "parse_file",
+    "ExecutionError",
 ]
+
+#: An engine failure (a map that does not parse or build, an unknown map
+#: or stage): the name the regex executor's error class had, kept as an
+#: alias of the wasm engine's.
+ExecutionError = WasmEngineError
 
 _load_paths: list[Path] = (
     [Path(os.environ["INTERSCRIPT_MAPS_PATH"])]
     if os.environ.get("INTERSCRIPT_MAPS_PATH")
     else []
 )
-_cache: dict[str, Engine] = {}
-
-#: The engines ``load_map`` can run on.
-ENGINES = ("wasm", "re")
-# The engine behind load_map()/transliterate() when a call does not
-# choose one: the wasm engine (interscript-py#59), overridable
-# process-wide for the deprecated regex executor.
-_DEFAULT_ENGINE = os.environ.get("INTERSCRIPT_ENGINE", "wasm")
-if _DEFAULT_ENGINE not in ENGINES:
-    raise ValueError(f"INTERSCRIPT_ENGINE={_DEFAULT_ENGINE!r}; expected one of {ENGINES}")
 # One wasm engine per thread (an instance is single-threaded); the
 # compiled module is shared process-wide.
 _wasm_local = threading.local()
-_re_deprecation_warned = False
-
-_RE_DEPRECATION = (
-    "the regex executor (engine='re') is deprecated and will be removed in a "
-    "future release; the wasm engine is the default"
-)
 
 
-def default_engine() -> str:
-    """The engine ``load_map``/``transliterate`` use when a call does
-    not name one."""
-    return _DEFAULT_ENGINE
-
-
-def _select_engine(engine: str | None) -> str:
-    """The engine a call runs on; the deprecated one announces itself
-    once per process."""
-    global _re_deprecation_warned
-    kind = default_engine() if engine is None else engine
-    if kind not in ENGINES:
-        raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
-    if kind == "re" and not _re_deprecation_warned:
-        _re_deprecation_warned = True
-        warnings.warn(_RE_DEPRECATION, DeprecationWarning, stacklevel=3)
-    return kind
+def _dirs() -> list[Path]:
+    """The directories the load path resolves against: the registered
+    directories plus each ``maps/`` one's sibling ``libs/``."""
+    return library_dirs(_load_paths)
 
 
 def _wasm_loader():
@@ -90,86 +56,56 @@ def _wasm_loader():
                 "the wasm engine needs wasmtime-py, a dependency of "
                 "interscript — reinstall the package (pip install --force-reinstall interscript)"
             ) from e
-        loader = MapLoader(WasmEngine(), lambda: _load_paths)
+        loader = MapLoader(WasmEngine(), _dirs)
         _wasm_local.loader = loader
     return loader
+
+
+def _check_engine(engine: str | None) -> None:
+    """``engine`` is accepted for call compatibility; there is one engine."""
+    if engine not in (None, "wasm"):
+        if engine == "re":
+            raise ValueError(
+                "the regex executor (engine='re') was removed; the wasm engine is the only engine"
+            )
+        raise ValueError(f"unknown engine {engine!r}; the only engine is 'wasm'")
 
 
 def add_load_path(path: str | Path) -> None:
     _load_paths.append(Path(path))
 
 
-def _find_map(map_name: str) -> Path | None:
-    for base in _load_paths:
-        for ext in (".imp", ".isc"):
-            candidate = base / f"{map_name}{ext}"
-            if candidate.is_file():
-                return candidate
-    return None
-
-
 def map_exist(map_name: str) -> bool:
-    return _find_map(map_name) is not None
+    """Whether a map source resolves on the load path (``.isc``, then
+    ``.iml``; libraries included)."""
+    return locate(_dirs(), map_name) is not None
 
 
 def map_list() -> list[str]:
-    names = set()
-    for base in _load_paths:
-        if base.is_dir():
-            for f in base.iterdir():
-                if f.suffix in (".imp", ".isc"):
-                    names.add(f.stem)
-    return sorted(names)
+    """Every map name that resolves on the load path, earlier directories
+    shadowing later ones for the same stem."""
+    return sorted(list_sources(_dirs()))
 
 
 def unload_map(map_name: str) -> None:
-    """Drop a cached engine. Callers that regenerate a map under the
-    same name (the Ruby bridge's synthetic documents) must evict the
-    stale engine. On the wasm engine the built map stays in the module
-    (it cannot unload); the next load re-reads the file and replaces it."""
-    _cache.pop(map_name, None)
+    """Forget a cached map. The engine keeps the built map (it cannot
+    unload); the next load re-reads the file and replaces it — the
+    eviction a caller that regenerated a map under the same name needs."""
     loader = getattr(_wasm_local, "loader", None)
     if loader is not None:
         loader.evict(map_name)
 
 
-def load_map(
-    map_name: str, on_unsupported: str = "raise", engine: str | None = None
-) -> Engine | LoadedMap:
-    """Load, build and cache a map; returns an object with
-    ``transliterate(text, language=...)``.
+def load_map(map_name: str, on_unsupported: str = "raise", engine: str | None = None):
+    """Load a map and its dependency closure into the engine and return
+    it, with ``transliterate(text, language=...)``.
 
-    ``engine`` selects the engine for this call (``"wasm"`` or the
-    deprecated ``"re"``, see ``ENGINES``); ``None`` is the module
-    default. ``on_unsupported`` is the regex executor's knob
-    (``"raise"``/``"skip"``); the wasm engine has no skip mode — an
-    unsupported construct is a load error there whatever the flag
-    says."""
-    kind = _select_engine(engine)
-    if kind == "wasm":
-        return _wasm_loader().load(map_name)
-    if map_name in _cache:
-        return _cache[map_name]
-    path = _find_map(map_name)
-    if path is None:
-        raise FileNotFoundError(
-            f"map {map_name!r} not found in load paths "
-            f"({', '.join(str(p) for p in _load_paths) or 'none configured'})"
-        )
-    if path.suffix == ".isc":
-        from .isc import parse_isc_file
-
-        tree = parse_isc_file(path, on_unsupported=on_unsupported)
-    else:
-        tree = parse_file(path)
-    # A `run` into a dependency stays on the same engine.
-    executor = Engine(
-        tree,
-        loader=lambda name: load_map(name, on_unsupported=on_unsupported, engine="re"),
-    )
-    executor.skipped_unsupported.extend(tree.get("skipped_unsupported", []))
-    _cache[map_name] = executor
-    return executor
+    ``on_unsupported`` and ``engine`` are accepted for call compatibility
+    with the regex executor and have no effect: an unsupported construct
+    is a load error here, and there is one engine (``engine="re"``
+    names its removal)."""
+    _check_engine(engine)
+    return _wasm_loader().load(map_name)
 
 
 def transliterate(
@@ -185,10 +121,10 @@ def transliterate(
 
     ``language`` is the ISC-WF-1 W3 selection: a `when`-guarded rule
     fires only under a language the map declares (spec §5.1); any other
-    selection — like none — leaves every guard inert. ``engine`` picks
-    the rule engine for a map id (``load_map``)."""
+    selection — like none — leaves every guard inert."""
+    _check_engine(engine)
     if map_exist(id):
-        return load_map(id, engine=engine).transliterate(text, language=language)
+        return load_map(id).transliterate(text, language=language)
     try:
         from interscript.ml import Model, PlaneModel
         from interscript.ml.registry import RegistryError, load_index, resolve

@@ -1,19 +1,21 @@
 """Shared plumbing for the wasm-engine parity suite (interscript-py#59).
 
-Both Python engines over the SAME corpus sources, row by row against the
+The wasm engine over the corpus sources, row by row against the
 interscript-rs golden capture:
 
   * the corpus — the maps release (``.isc`` + ``.iml``), located by
     ``INTERSCRIPT_MAPS_PATH`` (its ``../libs`` sibling comes along);
   * the golden capture — interscript-rs ``tests/golden/isc-wf0.jsonl``,
     located by ``INTERSCRIPT_GOLDEN`` or a sibling checkout;
-  * the two engines — ``re`` (``interscript.engine``) through the
-    facade, ``wasm`` (``interscript.wasm``) through the same facade.
+  * the engine — ``interscript.wasm`` through the facade.
 
-An *outcome* is what an engine did with a row: the bytes, or the error
-class it raised. The wasm leg normalizes an engine error the way the
-rs harness does (``\\0error:<message>``) so the golden's error rows
-compare like outputs.
+An *outcome* is what the engine did with a row: the bytes, or the error
+it raised. An engine error is normalized the way the rs harness does
+(``\\0error:<message>``) so an error row compares like an output.
+
+(History: this suite also ran the regex executor against the wasm
+engine, leg for leg, and its zero-delta record on the whole capture was
+the gate for deprecating and then removing that executor — PROVENANCE.)
 """
 
 from __future__ import annotations
@@ -45,7 +47,6 @@ _GOLDEN_CANDIDATES = (
 GOLDEN_WF0 = next((Path(p) for p in _GOLDEN_CANDIDATES if p and Path(p).is_file()), Path(_GOLDEN_CANDIDATES[1]))
 
 FULL = os.environ.get("PARITY_FULL") == "1"
-STRICT_RE = os.environ.get("PARITY_STRICT_RE") == "1"
 
 #: The 10 maps the rs wasm parity harness runs (interscript-rs
 #: ``tools/wasm-parity/parity.mjs``), chosen for script and dependency
@@ -121,45 +122,30 @@ def wasmtime_version() -> str:
 
 
 # ----------------------------------------------------------------------
-# The two engines, behind the one facade
+# The engine, behind the facade
 # ----------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Outcome:
     ok: bool
     out: str = ""
-    error: str = ""
-
-
-def outcome(run) -> Outcome:
-    try:
-        return Outcome(True, run())
-    except Exception as e:  # noqa: BLE001 - an error IS the value here
-        return Outcome(False, error=f"{type(e).__name__}: {e}")
-
-
-def re_outcome(map_name: str, src: str) -> Outcome:
-    """The regex executor through the facade, default settings."""
-    return outcome(lambda: facade.load_map(map_name, engine="re").transliterate(src))
 
 
 def wasm_outcome(map_name: str, src: str) -> Outcome:
     """The wasm engine through the facade; an engine error is the
-    ``\\0error:<message>`` value of the rs harness."""
-    def run() -> str:
-        try:
-            return facade.load_map(map_name, engine="wasm").transliterate(src)
-        except Exception as e:  # noqa: BLE001
-            return f"\0error:{getattr(e, 'message', None) or e}"
-    return outcome(run)
+    ``\\0error:<message>`` value of the rs harness (the capture carries
+    no error rows, so any error IS a delta)."""
+    try:
+        return Outcome(True, facade.load_map(map_name).transliterate(src))
+    except Exception as e:  # noqa: BLE001 - an error IS the value here
+        return Outcome(False, f"\0error:{getattr(e, 'message', None) or e}")
 
 
 def use_load_path(maps_dir: Path = MAPS_DIR) -> None:
-    """Point the facade's load path at the corpus (maps + libs)."""
+    """Point the facade's load path at the corpus (maps; its sibling
+    libs/ comes along)."""
     facade._load_paths.clear()
     facade.add_load_path(maps_dir)
-    if (maps_dir.parent / "libs").is_dir():
-        facade.add_load_path(maps_dir.parent / "libs")
 
 
 @dataclass(frozen=True)
@@ -167,16 +153,9 @@ class Delta:
     map: str
     src: str
     golden: str
-    re: Outcome | None
     wasm: Outcome
 
 
 def describe(d: Delta) -> str:
-    def show(o: Outcome) -> str:
-        return json.dumps(o.out, ensure_ascii=False) if o.ok else f"throws {o.error}"
-
-    re_part = "" if d.re is None else f"  re={show(d.re)}"
-    return (
-        f"{d.map}: {json.dumps(d.src, ensure_ascii=False)}  wasm={show(d.wasm)}{re_part}"
-        f"  golden={json.dumps(d.golden, ensure_ascii=False)}"
-    )
+    show = json.dumps(d.wasm.out, ensure_ascii=False) if d.wasm.ok else f"error {d.wasm.out!r}"
+    return f"{d.map}: {json.dumps(d.src, ensure_ascii=False)}  wasm={show}  golden={json.dumps(d.golden, ensure_ascii=False)}"
