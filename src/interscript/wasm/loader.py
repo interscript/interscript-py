@@ -50,8 +50,13 @@ _SOURCE_EXTS = (".isc", ".iml")
 
 
 def map_dependencies(source: str | bytes) -> list[str]:
-    """The ``dependency "x"`` targets a source declares, in order, deduplicated."""
-    text = source.decode("utf-8") if isinstance(source, bytes) else source
+    """The ``dependency "x"`` targets a source declares, in order, deduplicated.
+
+    Bytes decode with U+FFFD in place of invalid sequences — the engine's own
+    contract — so a stray byte reaches the engine as a parse verdict instead of
+    a decode error here (a U+FFFD cannot form the ASCII quotes the scan reads).
+    """
+    text = source.decode("utf-8", errors="replace") if isinstance(source, bytes) else source
     seen: list[str] = []
     for name in _DEPENDENCY.findall(text):
         if name not in seen:
@@ -98,7 +103,7 @@ def bundle_sources(dirs: list[Path]) -> dict[str, str]:
     for base in load_path_dirs(dirs):
         for ext in _SOURCE_EXTS:
             for path in sorted(base.glob(f"*{ext}")):
-                sources.setdefault(path.stem, path.read_bytes().decode("utf-8"))
+                sources.setdefault(path.stem, path.read_bytes().decode("utf-8", errors="replace"))
     return sources
 
 
