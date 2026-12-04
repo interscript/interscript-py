@@ -17,6 +17,15 @@ direction: `interscript-models` README.
   without it cannot execute maps that declare a vocalization step.
 - Measured coverage is stated against maps' own embedded tests — keep
   that table honest; document gaps in the suite, not in prose.
+- The wasm engine (`src/interscript/wasm/`) is the interscript-rs engine
+  embedded through wasmtime — a HOST, no engine logic. `engine_capi.wasm`
+  is vendored with a `PROVENANCE` record (commit + sha256) and is
+  rebuilt ONLY from that commit with interscript-rs `tools/wasm/build.sh`;
+  replacing the module means re-recording the provenance AND the parity
+  record. Its imports are stubbed by role, never by wasm-bindgen's
+  per-build hash. The regex executor stays the default until the parity
+  suite (`tests_parity/`, `parity-full.yml` with `strict_re=true`) is
+  green with zero deltas.
 
 ## Laws
 
