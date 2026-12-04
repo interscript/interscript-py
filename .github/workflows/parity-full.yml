@@ -40,7 +40,10 @@ env:
 
 jobs:
   full:
-    name: Full wasm-engine parity (whole golden corpus, maps ${{ env.MAPS_RELEASE }})
+    # The job name carries the release literally: the `env` context is
+    # not available in a job's `name:` (GitHub rejects the workflow
+    # file), so this mirrors MAPS_RELEASE by hand.
+    name: Full wasm-engine parity (whole golden corpus, maps v3.3.2)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

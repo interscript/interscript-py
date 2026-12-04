@@ -50,7 +50,10 @@ jobs:
   # rows, every map, ~380 MiB of linear memory, ~25 min) replays nightly
   # and on dispatch: .github/workflows/parity-full.yml.
   wasm-parity:
-    name: Wasm engine parity (golden subset, maps ${{ env.MAPS_RELEASE }})
+    # The job name carries the release literally: the `env` context is
+    # not available in a job's `name:` (GitHub rejects the workflow
+    # file), so this mirrors MAPS_RELEASE by hand.
+    name: Wasm engine parity (golden subset, maps v3.3.2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
