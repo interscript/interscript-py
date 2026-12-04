@@ -33,6 +33,7 @@ from interscript.wasm import (
     WasmInvalidArgumentError,
     map_dependencies,
 )
+from interscript.wasm.loader import bundle_sources
 
 # The fixtures of tests/wasm_capi.rs, in the ISC a host hands over.
 SIMPLE = 'system "T:capi:1" { stage main { parallel { sub "a" "b" } } }'
@@ -323,6 +324,25 @@ def test_map_dependencies_scan():
     assert map_dependencies(b'dependency "bytes"') == ["bytes"]
     # A declaration on the same line as the system head.
     assert map_dependencies('system "T:c:1" { dependency "same-line" stage main {} }') == ["same-line"]
+
+
+def test_loader_hands_invalid_bytes_to_the_engine(corpus):
+    # The engine replaces invalid bytes with U+FFFD by contract; the loader's
+    # dependency scan and bundle read must not raise before the engine rules.
+    plain = NEEDS_LIB.encode("utf-8")
+    stray = plain.replace(b"{\n", b'{\n  # a stray byte: \xff\xfe\n', 1)
+    assert stray != plain
+    assert map_dependencies(stray) == ["tlib-chars"]
+    (corpus / "maps" / "m-stray.isc").write_bytes(stray)
+    assert "\ufffd\ufffd" in bundle_sources([corpus / "maps"])["m-stray"]
+    with WasmEngine() as engine:
+        loader = MapLoader(engine, [corpus / "maps"])
+        try:
+            loaded = loader.load("m-stray")
+        except WasmEngineError as exc:
+            assert "m-stray" in str(exc)  # a PARSE is the engine's verdict, not a decode error
+        else:
+            assert loaded.transliterate("aA 7") == "aU #"
 
 
 def test_loader_walks_the_closure_and_the_libs_sibling(corpus):
