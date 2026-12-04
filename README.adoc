@@ -46,10 +46,74 @@ interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
 - `add_load_path(path)` — register a directory containing `.imp`/`.isc` map files
 - `map_exist(name)` — check whether a map is available
 - `map_list()` — list all discoverable map names
-- `load_map(name)` — parse and cache a map (returns an `Engine`)
-- `transliterate(name, text)` — apply a map to text; `language:` selects
-one of the map's declared `languages`, activating the matching
-`when`-guarded rules (inert without a declared selection)
+- `load_map(name, engine=None)` — parse and cache a map (returns an
+`Engine`; a `LoadedMap` under the wasm engine)
+- `transliterate(name, text, language=None, engine=None)` — apply a map to
+text; `language:` selects one of the map's declared `languages`,
+activating the matching `when`-guarded rules (inert without a declared
+selection); `engine:` picks the engine for the call (`"re"`, the
+default, or `"wasm"`)
+
+== The wasm engine (opt-in)
+
+The package can run the *reference* engine — the
+https://github.com/interscript/interscript-rs[interscript-rs] map engine,
+the one every other runtime runs — embedded through wasmtime:
+
+[source,shell]
+----
+pip install "interscript[wasm]"
+----
+
+[source,python]
+----
+import interscript
+
+interscript.add_load_path(".../maps/maps")        # its sibling libs/ comes along
+interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА", engine="wasm")
+# -> "nos Byaga BYAGA"
+----
+
+- The module, `src/interscript/wasm/engine_capi.wasm`, is interscript-rs's
+C ABI (`src/capi.rs`, feature `capi`) built to wasm32 by that repo's one
+build path, from one pinned commit, and vendored with a `PROVENANCE`
+record (commit, rustc, wasm-opt, sha256). `tests/test_wasm_provenance.py`
+pins the bytes to the record; a rebuilt module re-records it.
+- `interscript.wasm.WasmEngine` is a HOST over the module — the import
+object (the six wasm-bindgen runtime imports, stubbed by role; only
+`getRandomValues` is ever reached), the memory contract, the status codes
+— and holds no engine logic: maps are handed over as ISC source, byte for
+byte, and parsed inside. `interscript.wasm.MapLoader` resolves a map and
+its dependency closure over the load path (`.isc`, then `.iml`; earlier
+directories shadow later ones).
+- The regex executor remains the default; `engine=` selects per call.
+The switch of the default follows the parity record below.
+
+=== Parity record (wasm engine, maps release v3.3.2)
+
+`tests_parity/` replays the interscript-rs golden capture
+(`tests/golden/isc-wf0.jsonl`, 16 322 rows over 453 maps) through the
+wasm engine and the regex executor over the same maps release — the
+recorded subset (200 rows) on every pull request, the whole capture
+nightly and on dispatch (`.github/workflows/parity-full.yml`):
+
+|===
+|leg |rows |deltas
+
+|wasm engine vs the rs golden bytes
+|16 322 / 453 maps (461 loaded)
+|0
+
+|regex executor vs wasm engine
+|16 322 / 453 maps
+|0
+|===
+
+Recorded 2026-12-03 through wasmtime-py 51.0.0 over the release asset
+(sha256 `0e932164…ad1b`): the whole capture on both legs, and the
+recorded subset on every pull request since. The second leg is the gate
+for deprecating the regex executor: the dispatch with `strict_re=true`
+must be green with zero deltas first.
 
 == Measured coverage (2026-08-20)
 
@@ -76,12 +140,17 @@ remaining gaps are documented in the test suite:
 
 - `parser.py` — `.imp` DSL parser: metadata (incl. `|` block scalars), tests,
   dependency declarations, stages, parallel groups, sub expressions
+- `isc.py` — `.isc` parser: the WF-1 constructs (aliases, rulesets,
+  `use`/`override`, `languages`/`when`), rendered into the engine's tree
 - `expr.py` — expression layer: `any("…")` char classes, `any("a".."z")`
   ranges, `any(["x","y"])` alternations, `maybe("…")`, `space`, `boundary`,
   `line_start`/`line_end`, `+` concatenation, `before:`/`after:` context guards
 - `engine.py` — executor: parallel subs (longest-match-wins + word-aware
   casing), `subst` regex, `run` (dependency-aliased dotted targets),
   compose/decompose, downcase/upcase/titlecase
+- `wasm/` — the wasm engine: `host.py` (the wasmtime host over the vendored
+  interscript-rs module), `loader.py` (dependency-first loading over the
+  load path), `engine_capi.wasm` + `PROVENANCE`
 
 == Sibling runtimes
 

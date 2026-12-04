@@ -39,7 +39,8 @@ exports: 17 (iscrs_*)
 # The parity record of THIS module over the rs golden capture
 # (interscript-rs tests/golden/isc-wf0.jsonl at the commit above) on the
 # maps release below, through wasmtime-py — tests_parity/.
-wasmtime: 51.0.0
+wasmtime: 51.0.0 (also verified: 25.0.0)
 maps: interscript-maps-isc-3.3.2.tar.gz (sha256 0e932164710ca990870f0101b1ab060a9dd790fa19127dd506d3bf984af3ad1b)
 golden: isc-wf0.jsonl (16322 rows, 453 maps)
-golden_deltas: pending
+golden_deltas: 0 (wasm vs golden, full capture, 2026-12-03; the 200-row subset also 0)
+re_vs_wasm_deltas: 0 (full capture, PARITY_STRICT_RE=1, 2026-12-03)
