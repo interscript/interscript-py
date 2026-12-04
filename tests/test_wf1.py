@@ -39,6 +39,11 @@ GOLDEN = Path(__file__).parent / "golden" / "isc-wf0.jsonl"
 
 corpus = pytest.mark.skipif(not MAPS.is_dir(), reason="interscript maps repo not present")
 
+# The regex executor is the facade's deprecated opt-in (interscript-py#59);
+# the tests that pin ITS parse (the tree, the skip mode) select it
+# explicitly and silence the announcement.
+pytestmark = pytest.mark.filterwarnings("ignore:the regex executor:DeprecationWarning")
+
 
 def _parse(source: str) -> dict:
     return isc_to_tree(source, "test.isc")
@@ -271,7 +276,7 @@ def test_previously_skipped_use_lines_splice_now():
         "iso-ara-Arab-Latn-233-2026-modified",
         "odni-ara-Arab-Latn-2015",
     ):
-        engine = interscript.load_map(name)
+        engine = interscript.load_map(name, engine="re")  # the regex executor's tree
         assert engine.tree["stages"], name
         for input_text, expected in engine.tree["tests"][:3]:
             assert engine.transliterate(input_text) == expected, (name, input_text)
@@ -338,7 +343,7 @@ def test_din_urd_and_komaba_notes_are_raw_text():
 def test_rababa_funcall_loads_and_names_at_exec():
     import interscript
 
-    engine = interscript.load_map("var-ara-Arab-Arab-rababa")
+    engine = interscript.load_map("var-ara-Arab-Arab-rababa", engine="re")
     with pytest.raises(ExecutionError, match="funcall rababa"):
         engine.transliterate("قطر")
     # skip mode: the engine records the named op at exec time and moves on
@@ -376,7 +381,10 @@ corpus_and_golden = pytest.mark.skipif(
 @corpus_and_golden
 def test_golden_corpus_replay():
     """tests/golden/isc-wf0.jsonl (the rs golden corpus, 16,322 rows over
-    453 maps) replays byte-identically, with no exclusions.
+    453 maps) replays byte-identically, with no exclusions, on the
+    deprecated regex executor — its convergence record. The wasm engine
+    (the default) replays the same capture in tests_parity/: the subset
+    on every pull request, the whole capture nightly and on dispatch.
 
     The former exclusion (all rows of gki-bel-2000 / mvd-bel-2008 /
     odni-bel-2015) is gone: the capital-``\\U`` escape now decodes
@@ -397,7 +405,7 @@ def test_golden_corpus_replay():
     for row in rows:
         engine = engines.get(row["map"])
         if engine is None:
-            engines[row["map"]] = engine = interscript.load_map(row["map"])
+            engines[row["map"]] = engine = interscript.load_map(row["map"], engine="re")
         got = engine.transliterate(row["src"])
         if got != row["out"]:
             mismatches.append((row["map"], row["src"], row["out"], got))

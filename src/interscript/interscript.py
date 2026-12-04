@@ -1,29 +1,33 @@
-"""Interscript Python runtime — direct .imp DSL parsing + execution.
+"""Interscript Python runtime — the wasm map engine, the regex executor opt-in.
 
 Public API (compatible with the pre-compiled module interface):
     map_exist(name), map_list(), load_map(name), transliterate(name, text)
 
 Two engines sit behind ``load_map``/``transliterate``, selected per
 call by ``load_map(..., engine=...)`` or by the module default
-(``default_engine()``):
+(``default_engine()`` — ``$INTERSCRIPT_ENGINE``, else ``"wasm"``):
 
-* ``"re"`` — the regex executor over the in-package ISC/IMP parsers
-  (``engine.py``, ``isc.py``, ``parser.py``).
 * ``"wasm"`` — the interscript-rs engine embedded through wasmtime
   (``interscript.wasm``): the same engine every other runtime runs, the
-  map sources parsed inside the module. Needs the ``wasm`` extra.
+  map sources parsed inside the module. The default.
+* ``"re"`` — DEPRECATED: the regex executor over the in-package ISC/IMP
+  parsers (``engine.py``, ``isc.py``, ``parser.py``). Byte-identical to
+  the wasm engine on the rs golden capture (tests_parity/); kept as an
+  explicit opt-in (``engine="re"`` or ``INTERSCRIPT_ENGINE=re``) and
+  scheduled for removal.
 """
 from __future__ import annotations
 
 import os
 import threading
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .engine import Engine, ExecutionError
 from .parser import parse_file
 
-if TYPE_CHECKING:  # wasmtime is an extra; the wasm package imports lazily
+if TYPE_CHECKING:  # wasmtime is a core dependency; the wasm package imports lazily
     from .wasm import LoadedMap
 
 __all__ = [
@@ -39,15 +43,22 @@ _load_paths: list[Path] = (
 _cache: dict[str, Engine] = {}
 
 #: The engines ``load_map`` can run on.
-ENGINES = ("re", "wasm")
+ENGINES = ("wasm", "re")
 # The engine behind load_map()/transliterate() when a call does not
-# choose one. The regex executor stays the default until the wasm
-# engine's parity record is accepted (interscript-py#59); the flip is
-# a one-line change here.
-_DEFAULT_ENGINE = "re"
+# choose one: the wasm engine (interscript-py#59), overridable
+# process-wide for the deprecated regex executor.
+_DEFAULT_ENGINE = os.environ.get("INTERSCRIPT_ENGINE", "wasm")
+if _DEFAULT_ENGINE not in ENGINES:
+    raise ValueError(f"INTERSCRIPT_ENGINE={_DEFAULT_ENGINE!r}; expected one of {ENGINES}")
 # One wasm engine per thread (an instance is single-threaded); the
 # compiled module is shared process-wide.
 _wasm_local = threading.local()
+_re_deprecation_warned = False
+
+_RE_DEPRECATION = (
+    "the regex executor (engine='re') is deprecated and will be removed in a "
+    "future release; the wasm engine is the default"
+)
 
 
 def default_engine() -> str:
@@ -56,14 +67,28 @@ def default_engine() -> str:
     return _DEFAULT_ENGINE
 
 
+def _select_engine(engine: str | None) -> str:
+    """The engine a call runs on; the deprecated one announces itself
+    once per process."""
+    global _re_deprecation_warned
+    kind = default_engine() if engine is None else engine
+    if kind not in ENGINES:
+        raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
+    if kind == "re" and not _re_deprecation_warned:
+        _re_deprecation_warned = True
+        warnings.warn(_RE_DEPRECATION, DeprecationWarning, stacklevel=3)
+    return kind
+
+
 def _wasm_loader():
     loader = getattr(_wasm_local, "loader", None)
     if loader is None:
         try:
             from .wasm import MapLoader, WasmEngine
-        except ImportError as e:  # pragma: no cover - exercised without the extra
+        except ImportError as e:  # pragma: no cover - a broken install
             raise ImportError(
-                'the wasm engine needs wasmtime-py: pip install "interscript[wasm]"'
+                "the wasm engine needs wasmtime-py, a dependency of "
+                "interscript — reinstall the package (pip install --force-reinstall interscript)"
             ) from e
         loader = MapLoader(WasmEngine(), lambda: _load_paths)
         _wasm_local.loader = loader
@@ -111,17 +136,16 @@ def unload_map(map_name: str) -> None:
 def load_map(
     map_name: str, on_unsupported: str = "raise", engine: str | None = None
 ) -> Engine | LoadedMap:
-    """Parse, build and cache a map; returns an object with
+    """Load, build and cache a map; returns an object with
     ``transliterate(text, language=...)``.
 
-    ``engine`` selects the engine for this call (``"re"`` or ``"wasm"``,
-    see ``ENGINES``); ``None`` is the module default. ``on_unsupported``
-    is the regex executor's knob (``"raise"``/``"skip"``); the wasm
-    engine has no skip mode — an unsupported construct is a load error
-    there whatever the flag says."""
-    kind = default_engine() if engine is None else engine
-    if kind not in ENGINES:
-        raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
+    ``engine`` selects the engine for this call (``"wasm"`` or the
+    deprecated ``"re"``, see ``ENGINES``); ``None`` is the module
+    default. ``on_unsupported`` is the regex executor's knob
+    (``"raise"``/``"skip"``); the wasm engine has no skip mode — an
+    unsupported construct is a load error there whatever the flag
+    says."""
+    kind = _select_engine(engine)
     if kind == "wasm":
         return _wasm_loader().load(map_name)
     if map_name in _cache:
@@ -138,10 +162,14 @@ def load_map(
         tree = parse_isc_file(path, on_unsupported=on_unsupported)
     else:
         tree = parse_file(path)
-    engine = Engine(tree, loader=lambda name: load_map(name, on_unsupported=on_unsupported))
-    engine.skipped_unsupported.extend(tree.get("skipped_unsupported", []))
-    _cache[map_name] = engine
-    return engine
+    # A `run` into a dependency stays on the same engine.
+    executor = Engine(
+        tree,
+        loader=lambda name: load_map(name, on_unsupported=on_unsupported, engine="re"),
+    )
+    executor.skipped_unsupported.extend(tree.get("skipped_unsupported", []))
+    _cache[map_name] = executor
+    return executor
 
 
 def transliterate(

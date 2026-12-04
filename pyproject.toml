@@ -21,7 +21,14 @@ classifiers = [
     "Intended Audience :: Education",
     "Topic :: Text Processing :: Linguistic",
 ]
-dependencies = []
+# wasmtime-py runs the wasm engine (interscript.wasm), the default
+# engine since interscript-py#59 — the interscript-rs module vendored
+# under the package. Verified at both ends of the range — 25.0.0 and
+# 51.0.0 — on the hermetic host suite and the rs golden capture; the
+# C-ABI host uses only the stable surface (Store/Module/Linker/
+# FuncType/Caller/Memory). Wheels cover every platform of the CI matrix
+# (manylinux x86_64/aarch64, musllinux, macOS, Windows; py3, >=3.9).
+dependencies = ["wasmtime>=25,<52"]
 
 [project.urls]
 Homepage = "https://www.interscript.org"
@@ -29,14 +36,10 @@ Issues = "https://github.com/interscript/interscript-py/issues"
 
 [project.optional-dependencies]
 ml = ["numpy>=1.26", "pyyaml>=6.0", "onnxruntime>=1.17"]
-# The wasm engine (interscript.wasm): wasmtime-py over the vendored
-# interscript-rs module. Verified at both ends of the range — 25.0.0 and
-# 51.0.0 — on the hermetic host suite and the golden subset; the C-ABI
-# host uses only the stable surface (Store/Module/Linker/FuncType/
-# Caller/Memory). Wheels cover every platform of the CI matrix
-# (manylinux x86_64/aarch64, musllinux, macOS, Windows; py3, >=3.9).
+# Kept from the opt-in release so `interscript[wasm]` keeps resolving;
+# wasmtime is a core dependency now.
 wasm = ["wasmtime>=25,<52"]
-dev = ["pytest>=7", "onnx>=1.16", "pyyaml>=6.0", "onnxruntime>=1.17", "wasmtime>=25,<52"]
+dev = ["pytest>=7", "onnx>=1.16", "pyyaml>=6.0", "onnxruntime>=1.17"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
