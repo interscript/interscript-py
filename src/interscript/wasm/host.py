@@ -106,11 +106,15 @@ ISCRS_ERR_PANIC = -3
 _BUNDLE_FORMAT = "interscript-isc-bundle"
 
 
-class WasmEngineError(Exception):
+class WasmEngineError(ValueError):
     """The engine refused a call: a map that did not parse or build, an
     unknown map or stage, a malformed bundle document. ``status`` is the
     C-ABI code (``-2`` engine, ``-3`` a caught panic) and ``message``
-    is ``iscrs_last_error`` — the same text the JS facade throws."""
+    is ``iscrs_last_error`` — the same text the JS facade throws.
+
+    A ``ValueError``: the input — a source, a name, a document — is
+    what the engine rejected, and the facade's ``ExecutionError`` is
+    this class (``except ValueError`` keeps working for those callers)."""
 
     def __init__(self, message: str, status: int = ISCRS_ERR_ENGINE) -> None:
         super().__init__(message)

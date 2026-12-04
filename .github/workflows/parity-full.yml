@@ -2,33 +2,24 @@ name: parity-full
 
 # interscript-py#59 — the FULL wasm-engine parity suite: every row of the
 # rs golden capture (16 322 rows over 453 maps) through the wasm engine
-# and the regex executor, over the maps release, byte for byte:
+# over the maps release, byte for byte, plus every corpus map's own
+# embedded tests through the same engine:
 #
-#   wasm === golden   — the gate; the module is the rs engine, so the
-#                       capture is its own output (always asserted);
-#   re   === wasm     — the record the regex executor's deprecation gates
-#                       on. Reported by default; asserted with zero
-#                       deltas when strict_re is set — THE REMOVAL GATE:
-#                       a dispatch with strict_re=true must be green
-#                       before the regex executor is removed.
+#   wasm === golden        — the gate; the module is the rs engine, so
+#                            the capture is its own output;
+#   embedded tests, 0 fail — the coverage number the README states.
 #
 # Not on the per-push path: the wasm instance then holds the whole corpus
-# (~380 MiB of linear memory) and the regex executor's replay is slow
-# (~25 min for the two legs). The default test.yml runs the recorded
+# (~300 MiB of linear memory). The default test.yml runs the recorded
 # subset on every pull request; this runs the whole thing nightly and on
 # dispatch.
 #
-#   gh workflow run parity-full.yml -f strict_re=true
+#   gh workflow run parity-full.yml
 
 on:
   schedule:
     - cron: "41 3 * * *"
-  workflow_dispatch:
-    inputs:
-      strict_re:
-        description: "Assert re === wasm with zero deltas (the removal gate)"
-        type: boolean
-        default: false
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -80,7 +71,6 @@ jobs:
         INTERSCRIPT_GOLDEN: ${{ github.workspace }}/_rs/tests/golden/isc-wf0.jsonl
         PARITY_OUT: ${{ github.workspace }}/parity-out
         PARITY_FULL: "1"
-        PARITY_STRICT_RE: ${{ inputs.strict_re && '1' || '' }}
       run: pytest tests_parity/ -v -s
     - uses: actions/upload-artifact@v4
       if: always()

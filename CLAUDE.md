@@ -6,8 +6,11 @@ direction: `interscript-models` README.
 
 ## Facts that bite
 
-- The engine parses `.imp`/`.isc` directly — no precompiled map
-  modules, no monorepo bootstrap in the runtime path.
+- The runtime is a LOADER + a wasm HOST: the map corpus is parsed inside
+  the vendored interscript-rs module (`.isc`/`.iml` sources, byte for
+  byte) — no precompiled map modules, no in-package parser, no monorepo
+  bootstrap in the runtime path. `.imp` (the legacy Ruby DSL) does not
+  load.
 - Release = push `v*` tag → PyPI trusted publishing. The publisher is
   currently registered against the archived `secryst/secryst-py` and
   must be re-registered by the owner to this repo before any release
@@ -18,20 +21,19 @@ direction: `interscript-models` README.
 - Measured coverage is stated against maps' own embedded tests — keep
   that honest; document gaps in the suite, not in prose.
 - The wasm engine (`src/interscript/wasm/`) is the interscript-rs engine
-  embedded through wasmtime — a HOST, no engine logic — and the default
-  behind `load_map`/`transliterate`. `engine_capi.wasm` is vendored
-  with a `PROVENANCE` record (commit + sha256 + parity) and is rebuilt
-  ONLY from that commit with interscript-rs `tools/wasm/build.sh`;
-  replacing the module means re-recording the provenance AND the parity
-  record. Its imports are stubbed by role, never by wasm-bindgen's
-  per-build hash.
-- The regex executor (`engine.py`, `isc.py`, `parser.py`, `expr.py`) is
-  DEPRECATED: an explicit opt-in (`engine="re"` / `INTERSCRIPT_ENGINE=re`)
-  that warns, kept because it was byte-identical on the whole golden
-  capture. Removing it (`Engine`, `ExecutionError`, `parse_file` are
-  public names; `equivalence.check` is built on it) is an owner
-  decision gated on a green `parity-full.yml` dispatch with
-  `strict_re=true`.
+  embedded through wasmtime — a HOST, no engine logic — behind
+  `load_map`/`transliterate`. `engine_capi.wasm` is vendored with a
+  `PROVENANCE` record (commit + sha256 + parity) and is rebuilt ONLY
+  from that commit with interscript-rs `tools/wasm/build.sh`; replacing
+  the module means re-recording the provenance AND the parity record.
+  Its imports are stubbed by role, never by wasm-bindgen's per-build
+  hash.
+- The in-house regex executor (`engine.py`, `isc.py`, `parser.py`,
+  `expr.py`) is REMOVED — it had converged byte-for-byte with the wasm
+  engine on the whole golden capture before that. `Engine`/`parse_file`
+  went with it (`ExecutionError` stays as the wasm engine's error class);
+  `load_map`/`transliterate` keep `engine=`/`on_unsupported=` so old
+  calls do not break. Engine-side fixes now belong in interscript-rs.
 
 ## Laws
 

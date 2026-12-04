@@ -1,8 +1,9 @@
 import pytest
 
-from interscript.engine import Engine
+pytest.importorskip("wasmtime")
+
 from interscript.equivalence import check
-from interscript.isc import isc_to_tree
+from interscript.wasm import WasmEngine
 
 A = (
     'system "TSTA:xx-Latn:Latn:1" {\n'
@@ -44,5 +45,13 @@ def test_empty_sample_set_is_vacuously_equivalent():
 
 
 @pytest.mark.parametrize("src", [A, B, B_EQUIV])
-def test_sources_parse(src):
-    Engine(isc_to_tree(src))
+def test_sources_build(src):
+    with WasmEngine() as engine:
+        engine.load_map("probe", src)
+
+
+def test_an_engine_held_by_the_caller_is_kept_open():
+    with WasmEngine() as engine:
+        assert check(A, B_EQUIV, ["a"], engine=engine)["ratio"] == 1.0
+        assert engine.has_map("__equivalence__first")
+        assert engine.has_map("__equivalence__second")

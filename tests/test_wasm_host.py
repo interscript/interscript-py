@@ -12,8 +12,6 @@ is ``tests_parity/``.
 from __future__ import annotations
 
 import json
-import os
-import warnings
 from pathlib import Path
 
 import pytest
@@ -405,63 +403,38 @@ def test_loader_load_all(corpus):
 # The facade
 # ----------------------------------------------------------------------
 
-def test_facade_selects_the_engine(corpus, monkeypatch):
+def test_the_facade_runs_the_wasm_engine(corpus, monkeypatch):
     # The facade's module state is replaced, not mutated, so the rest of
     # the suite keeps its load path (the env-configured corpus).
     monkeypatch.setattr(facade, "_wasm_local", __import__("threading").local())
     monkeypatch.setattr(facade, "_load_paths", [])
-    monkeypatch.setattr(facade, "_cache", {})
-    monkeypatch.setattr(facade, "_re_deprecation_warned", False)
     facade.add_load_path(corpus / "maps")
-    # The default is the wasm engine.
-    assert facade.default_engine() == "wasm"
     wasm = facade.load_map("m-dep")
     assert isinstance(wasm, LoadedMap)
     assert wasm.transliterate("aA 7") == "aU #"
     assert facade.transliterate("m-dep", "aA 7") == "aU #"
-    # Explicit selection of either engine gives the same bytes.
+    # The same call, cached per name; `engine` and `on_unsupported` are
+    # accepted for compatibility with the removed regex executor's calls.
     assert facade.load_map("m-dep", engine="wasm") is wasm
-    with pytest.warns(DeprecationWarning, match="regex executor"):
-        legacy = facade.load_map("m-dep", engine="re")
-    assert not isinstance(legacy, LoadedMap)
-    assert legacy.transliterate("aA 7") == "aU #"
-    assert facade.load_map("m-dep", on_unsupported="skip", engine="re").transliterate("aA 7") == "aU #"
-    # Announced once per process.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        facade.transliterate("m-dep", "aA 7", engine="re")
+    assert facade.load_map("m-dep", on_unsupported="skip") is wasm
+    assert facade.transliterate("m-dep", "aA 7", engine="wasm") == "aU #"
+    # The removed executor is named, not silently ignored.
+    with pytest.raises(ValueError, match="regex executor .engine='re'. was removed"):
+        facade.load_map("m-dep", engine="re")
     with pytest.raises(ValueError, match="unknown engine"):
         facade.load_map("m-dep", engine="native")
-    # unload_map evicts both caches; the wasm engine re-reads the file.
+    # Resolution follows the loader: .isc then .iml, libraries included.
+    assert facade.map_exist("m-dep") and facade.map_exist("tlib-chars")
+    assert not facade.map_exist("m-legacy")  # no parser for .imp any more
+    assert facade.map_list() == ["m-cycle", "m-dep", "tlib-chars"]
+    # unload_map evicts the cache; the engine re-reads the file.
     facade.unload_map("m-dep")
     assert "m-dep" not in facade._wasm_loader()._cache
     assert facade.load_map("m-dep").transliterate("aA 7") == "aU #"
-    # The facade's exports are untouched.
+    # The public surface.
     assert set(interscript.__all__) == {
         "add_load_path", "map_exist", "map_list", "load_map", "transliterate",
-        "Engine", "ExecutionError", "parse_file",
+        "ExecutionError",
     }
+    assert interscript.ExecutionError is WasmEngineError and issubclass(WasmEngineError, ValueError)
     assert json.loads(json.dumps(wasm.info))["name"] == "m-dep"
-
-
-def test_facade_default_engine_follows_the_env_var():
-    """``INTERSCRIPT_ENGINE`` overrides the default process-wide; an
-    unknown value fails at import, loudly."""
-    import subprocess
-    import sys
-
-    env = {**os.environ, "INTERSCRIPT_MAPS_PATH": ""}
-    out = subprocess.run(
-        [sys.executable, "-c", "import interscript.interscript as f; print(f.default_engine())"],
-        env={**env, "INTERSCRIPT_ENGINE": "re"},
-        capture_output=True,
-        text=True,
-    )
-    assert out.stdout.strip() == "re", out.stderr
-    out = subprocess.run(
-        [sys.executable, "-c", "import interscript"],
-        env={**env, "INTERSCRIPT_ENGINE": "native"},
-        capture_output=True,
-        text=True,
-    )
-    assert out.returncode != 0 and "INTERSCRIPT_ENGINE='native'" in out.stderr

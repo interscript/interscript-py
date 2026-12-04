@@ -35,6 +35,7 @@ __all__ = [
     "MapLoader",
     "bundle_sources",
     "library_dirs",
+    "list_sources",
     "load_path_dirs",
     "locate",
     "map_dependencies",
@@ -93,6 +94,19 @@ def locate(dirs: list[Path], name: str) -> Path | None:
             if candidate.is_file():
                 return candidate
     return None
+
+
+def list_sources(dirs: list[Path]) -> list[str]:
+    """Every map name (file stem) that resolves on the load path —
+    ``.isc`` and ``.iml`` — in first-seen order, earlier directories
+    shadowing later ones for the same stem."""
+    names: list[str] = []
+    for base in load_path_dirs(dirs):
+        for ext in _SOURCE_EXTS:
+            for path in sorted(base.glob(f"*{ext}")):
+                if path.stem not in names:
+                    names.append(path.stem)
+    return names
 
 
 def bundle_sources(dirs: list[Path]) -> dict[str, str]:

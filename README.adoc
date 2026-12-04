@@ -12,8 +12,10 @@ the one every other runtime runs — embedded through wasmtime and
 vendored under the package: the map corpus is parsed inside the module,
 byte for byte the way `iscrs` parses it, with no pre-compiled map
 modules and no monorepo bootstrap. Point it at the map corpus and go.
-The former in-package regex executor is deprecated (below) and remains
-available as an explicit opt-in.
+The package is a loader and a host over that engine and holds no engine
+logic of its own; the in-package regex executor it replaced was
+deprecated and then removed after a byte-exact parity record on the
+whole rs golden capture (below).
 
 Interscript turns transliteration standards from paper tables into
 executable, verifiable software: authority schemes encoded once in the
@@ -48,19 +50,28 @@ interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
 
 == API
 
-- `add_load_path(path)` — register a directory containing `.imp`/`.isc` map files
-- `map_exist(name)` — check whether a map is available
-- `map_list()` — list all discoverable map names
-- `load_map(name, engine=None)` — load and cache a map (returns a
-`LoadedMap` under the wasm engine, the default; a deprecated `Engine`
-under `engine="re"`)
-- `transliterate(name, text, language=None, engine=None)` — apply a map to
-text; `language:` selects one of the map's declared `languages`,
-activating the matching `when`-guarded rules (inert without a declared
-selection); `engine:` picks the engine for the call (`"wasm"`, the
-default, or the deprecated `"re"`)
+- `add_load_path(path)` — register a directory containing `.isc` map files
+  (and `.iml` libraries); a directory named `maps/` brings its sibling
+  `libs/` along
+- `map_exist(name)` — check whether a map source resolves on the load path
+- `map_list()` — list every map name that resolves on the load path
+- `load_map(name)` — load a map and its dependency closure into the engine
+  and cache it (returns a `LoadedMap` with `transliterate(text, language=...)`,
+  `transliterate_stage(...)`, `run_tests()`, `info`, `stages`,
+  `dependencies`, `languages`)
+- `transliterate(name, text, language=None)` — apply a map to text;
+  `language:` selects one of the map's declared `languages`, activating
+  the matching `when`-guarded rules (inert without a declared selection)
+- `ExecutionError` — what an engine failure raises (a map that does not
+  parse or build, an unknown map or stage; a `ValueError`)
 
-== The wasm engine (the default)
+`load_map`/`transliterate` also accept `engine=` and `on_unsupported=`
+so calls written for the removed regex executor keep working: `engine`
+must be `None` or `"wasm"` (`"re"` raises, naming the removal);
+`on_unsupported` has no effect — an unsupported construct is a load
+error.
+
+== The wasm engine
 
 The package runs the *reference* engine — the
 https://github.com/interscript/interscript-rs[interscript-rs] map engine,
@@ -86,30 +97,36 @@ object (the six wasm-bindgen runtime imports, stubbed by role; only
 — and holds no engine logic: maps are handed over as ISC source, byte for
 byte, and parsed inside. `interscript.wasm.MapLoader` resolves a map and
 its dependency closure over the load path (`.isc`, then `.iml`; earlier
-directories shadow later ones).
-- The wasm engine is the default behind `load_map`/`transliterate`
-  (`INTERSCRIPT_ENGINE=re` overrides that for a process); `engine=`
-  selects per call.
+directories shadow later ones), dependency-first.
 
-== The regex executor (deprecated)
+== Removed: the regex executor
 
-The in-package regex executor (`engine.py` over the `isc.py`/`parser.py`
-parsers and the `expr.py` expression layer) is *deprecated*: select it
-explicitly with `engine="re"` (or `INTERSCRIPT_ENGINE=re` for a whole
-process) — doing so emits a `DeprecationWarning`. It is byte-identical
-to the wasm engine on the whole rs golden capture (the record below) and
-is kept only so that callers pinned to its object shape (`Engine.tree`,
-`on_unsupported="skip"`, `skipped_unsupported`) can move; it is scheduled
-for removal. `on_unsupported` is its knob alone — the wasm engine has no
-skip mode, an unsupported construct is a load error there.
+Earlier 0.2.x releases carried an in-house regex executor (`engine.py`
+over the `isc.py`/`parser.py` parsers and the `expr.py` expression
+layer). It was first put behind the wasm engine as an opt-in, then
+removed, on this record: byte-identical to the wasm engine on every row
+of the rs golden capture (16 322 rows over 453 maps, both legs against
+the frozen bytes). What changed for callers:
 
-=== Parity record (wasm engine, maps release v3.3.2)
+- `Engine`, `parse_file` and `on_unsupported="skip"` are gone;
+  `interscript.Engine`/`parse_file` are no longer exported.
+  `ExecutionError` remains, as the wasm engine's error class.
+- `.imp` (the legacy Ruby DSL) maps no longer load at all; the engine
+  runs `.isc` and `.iml`.
+- `map_exist`/`map_list` follow the loader (`.isc`/`.iml`, the `libs/`
+  sibling included), so a library-resident map such as `thai-latn` is
+  found when its `maps/` directory is on the load path.
+- An unsupported construct is a load error (there is no skip mode); the
+  corpus's one such map is `var-ara-Arab-Arab-rababa` (the rababa
+  funcall).
+
+=== Parity record (maps release v3.3.2)
 
 `tests_parity/` replays the interscript-rs golden capture
 (`tests/golden/isc-wf0.jsonl`, 16 322 rows over 453 maps) through the
-wasm engine and the regex executor over the same maps release — the
-recorded subset (200 rows) on every pull request, the whole capture
-nightly and on dispatch (`.github/workflows/parity-full.yml`):
+wasm engine over the maps release — the recorded subset (200 rows) on
+every pull request, the whole capture nightly and on dispatch
+(`.github/workflows/parity-full.yml`):
 
 |===
 |leg |rows |deltas
@@ -118,27 +135,29 @@ nightly and on dispatch (`.github/workflows/parity-full.yml`):
 |16 322 / 453 maps (461 loaded)
 |0
 
-|regex executor vs wasm engine
+|every corpus map's own embedded tests, through the wasm engine
+|453 maps, 16 322 tests
+|0 failures
+
+|regex executor vs wasm engine — the removal gate, before its removal
 |16 322 / 453 maps
 |0
 |===
 
 Recorded 2026-12-03 through wasmtime-py 51.0.0 over the release asset
-(sha256 `0e932164…ad1b`): the whole capture on both legs, and the
-recorded subset on every pull request since. The second leg was the gate
-for deprecating the regex executor (zero deltas, the strict dispatch);
-every corpus map's own embedded tests are reported through the wasm
-engine by the same nightly run.
+(sha256 `0e932164…ad1b`): the whole capture on every leg (the regex
+executor's leg under a strict dispatch, in CI as on a local run), and
+the recorded subset on every pull request since. The same record is in
+`src/interscript/wasm/PROVENANCE`.
 
 == Measured coverage
 
 The wasm engine is the rs engine, and the capture above is the corpus's
 own embedded-test input set: through the wasm engine, 453 maps, 16 322
-embedded tests passed, 0 failed (the nightly `parity-full.yml` reports
-it; 16 322 / 16 322 golden rows byte-identical). The table below is the
-*regex executor's* record from before the deprecation (2026-08-20), kept
-for its history; it converged on the same 16 322 / 16 322 before the
-wasm engine became the default:
+embedded tests passed, 0 failed (the nightly `parity-full.yml` gates it;
+16 322 / 16 322 golden rows byte-identical). Before the regex executor
+was removed it converged on the same 16 322 / 16 322; its earlier (2026-08-20)
+scores against maps' own embedded tests, for the record:
 
 |===
 |map |embedded tests |gap
@@ -158,19 +177,14 @@ wasm engine became the default:
 
 == Architecture
 
-- `parser.py` — `.imp` DSL parser: metadata (incl. `|` block scalars), tests,
-  dependency declarations, stages, parallel groups, sub expressions
-- `isc.py` — `.isc` parser: the WF-1 constructs (aliases, rulesets,
-  `use`/`override`, `languages`/`when`), rendered into the engine's tree
-- `expr.py` — expression layer: `any("…")` char classes, `any("a".."z")`
-  ranges, `any(["x","y"])` alternations, `maybe("…")`, `space`, `boundary`,
-  `line_start`/`line_end`, `+` concatenation, `before:`/`after:` context guards
-- `engine.py` — executor: parallel subs (longest-match-wins + word-aware
-  casing), `subst` regex, `run` (dependency-aliased dotted targets),
-  compose/decompose, downcase/upcase/titlecase
-- `wasm/` — the wasm engine: `host.py` (the wasmtime host over the vendored
-  interscript-rs module), `loader.py` (dependency-first loading over the
-  load path), `engine_capi.wasm` + `PROVENANCE`
+- `interscript.py` — the facade: load paths, the per-thread engine, the
+  name cache, the map/model dispatch of `transliterate`
+- `wasm/` — the engine: `host.py` (the wasmtime host over the vendored
+  interscript-rs module — the import object, the memory contract, the
+  status codes), `loader.py` (dependency-first loading over the load
+  path), `engine_capi.wasm` + `PROVENANCE`
+- `equivalence.py` — the A3 equivalence check, two systems on the engine
+- `ml/` — the optional neural surface (`interscript[ml]`), unchanged
 
 == Sibling runtimes
 
