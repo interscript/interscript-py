@@ -33,6 +33,7 @@ from interscript.wasm import (
     WasmInvalidArgumentError,
     map_dependencies,
 )
+from interscript.wasm.loader import bundle_sources
 
 # The fixtures of tests/wasm_capi.rs, in the ISC a host hands over.
 SIMPLE = 'system "T:capi:1" { stage main { parallel { sub "a" "b" } } }'
@@ -377,6 +378,59 @@ def test_loader_load_all(corpus):
         assert report["ok"] is False  # m-cycle cannot build
         assert "m-dep" in report["loadedNames"] and "tlib-chars" in report["loadedNames"]
         assert [name for name, _ in report["failed"]] == ["m-cycle"]
+
+
+# A byte that is not UTF-8: the engine replaces it with U+FFFD (the C
+# ABI's contract), so it must reach the engine for its verdict — never a
+# UnicodeDecodeError out of the loader's dependency scan. Found by the
+# WO20 fuzz gate (169 campaign + 974 sweep cases).
+STRAY = b"# stray byte: caf\xc3)\n"  # 0xC3 followed by ')': an invalid sequence
+
+
+def test_a_stray_byte_before_a_dependency_line_still_resolves_it(corpus):
+    """The stray byte sits before a real `dependency "tlib-chars"` line:
+    the scan still finds the target (a U+FFFD cannot form the ASCII
+    quote the pattern needs), the dependency loads, the engine decides
+    the map — here it loads."""
+    dep = corpus / "maps" / "m-dep.isc"
+    raw = STRAY + dep.read_bytes()
+    with pytest.raises(UnicodeDecodeError):
+        raw.decode("utf-8")  # the fixture really is malformed
+    dep.write_bytes(raw)
+    assert map_dependencies(raw) == ["tlib-chars"]
+    with WasmEngine() as engine:
+        loaded = MapLoader(engine, [corpus / "maps"]).load("m-dep")
+        assert loaded.dependencies == ["tlib-chars"]
+        assert loaded.transliterate("aA 7") == "aU #"
+
+
+def test_a_stray_byte_the_grammar_rejects_is_a_parse_error_not_a_decoder_error(corpus):
+    """A stray byte outside a string literal: the engine's own PARSE
+    verdict (status -2, `parse failed in …`), raised as WasmEngineError."""
+    (corpus / "maps" / "m-stray.isc").write_bytes(
+        b'system "T:stray:1" {\n  dependency "tlib-chars"\n  stage main { parallel { sub \xff "b" } }\n}\n'
+    )
+    with WasmEngine() as engine:
+        with pytest.raises(WasmEngineError) as info:
+            MapLoader(engine, [corpus / "maps"]).load("m-stray")
+        assert info.value.status == ISCRS_ERR_ENGINE
+        assert info.value.message.startswith("parse failed in m-stray at offset")
+
+
+def test_bundle_sources_hands_a_stray_byte_to_the_engine(corpus):
+    """The bundle site decodes the same way: the engine sees the U+FFFD
+    text and reports the map as failed by its own verdict."""
+    (corpus / "maps" / "m-stray.isc").write_bytes(
+        b'system "T:stray:1" {\n  stage main { parallel { sub \xff "b" } }\n}\n'
+    )
+    sources = bundle_sources([corpus / "maps"])
+    assert "�" in sources["m-stray"]
+    with WasmEngine() as engine:
+        report = MapLoader(engine, [corpus / "maps"]).load_all()
+        assert "m-dep" in report["loadedNames"]
+        failed = dict(report["failed"])
+        assert sorted(failed) == ["m-cycle", "m-stray"]
+        assert failed["m-stray"].startswith("parse failed in m-stray at offset")
 
 
 # ----------------------------------------------------------------------

@@ -50,8 +50,14 @@ _SOURCE_EXTS = (".isc", ".iml")
 
 
 def map_dependencies(source: str | bytes) -> list[str]:
-    """The ``dependency "x"`` targets a source declares, in order, deduplicated."""
-    text = source.decode("utf-8") if isinstance(source, bytes) else source
+    """The ``dependency "x"`` targets a source declares, in order, deduplicated.
+
+    Decodes with U+FFFD replacement: this scan is a hint for load order,
+    and the engine behind it decodes invalid bytes the same way (the C
+    ABI's contract) — a source with a stray byte must reach the engine
+    for its verdict, not crash here. A U+FFFD cannot form the ASCII quote
+    the pattern needs, so the replacement never invents a dependency."""
+    text = source.decode("utf-8", errors="replace") if isinstance(source, bytes) else source
     seen: list[str] = []
     for name in _DEPENDENCY.findall(text):
         if name not in seen:
@@ -93,12 +99,17 @@ def locate(dirs: list[Path], name: str) -> Path | None:
 def bundle_sources(dirs: list[Path]) -> dict[str, str]:
     """Every ``.isc``/``.iml`` source on the load path as a bundle's
     ``maps`` table (stem -> source), earlier directories shadowing later
-    ones for the same stem — the filesystem side of ``iscrs bundle``."""
+    ones for the same stem — the filesystem side of ``iscrs bundle``.
+
+    Sources are decoded with U+FFFD replacement, which is what the engine
+    does with an invalid byte anyway (the C ABI's contract), so a source
+    with a stray byte reaches the engine for its verdict instead of
+    crashing the scan."""
     sources: dict[str, str] = {}
     for base in load_path_dirs(dirs):
         for ext in _SOURCE_EXTS:
             for path in sorted(base.glob(f"*{ext}")):
-                sources.setdefault(path.stem, path.read_bytes().decode("utf-8"))
+                sources.setdefault(path.stem, path.read_bytes().decode("utf-8", errors="replace"))
     return sources
 
 
