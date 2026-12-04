@@ -6,9 +6,14 @@ The official Python runtime for Interscript — deterministic transliteration
 over the interscript map corpus (300+ authority-backed systems: BGN/PCGN,
 ISO, UN, ALA-LC, ODNI, ICAO, DIN, and others).
 
-This version (0.2.0) parses the `.imp` map DSL *directly* — no
-pre-compiled Python map modules or monorepo bootstrap required. Point
-it at the map corpus and go.
+This version runs the *reference* engine — the
+https://github.com/interscript/interscript-rs[interscript-rs] map engine,
+the one every other runtime runs — embedded through wasmtime and
+vendored under the package: the map corpus is parsed inside the module,
+byte for byte the way `iscrs` parses it, with no pre-compiled map
+modules and no monorepo bootstrap. Point it at the map corpus and go.
+The former in-package regex executor is deprecated (below) and remains
+available as an explicit opt-in.
 
 Interscript turns transliteration standards from paper tables into
 executable, verifiable software: authority schemes encoded once in the
@@ -46,31 +51,27 @@ interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
 - `add_load_path(path)` — register a directory containing `.imp`/`.isc` map files
 - `map_exist(name)` — check whether a map is available
 - `map_list()` — list all discoverable map names
-- `load_map(name, engine=None)` — parse and cache a map (returns an
-`Engine`; a `LoadedMap` under the wasm engine)
+- `load_map(name, engine=None)` — load and cache a map (returns a
+`LoadedMap` under the wasm engine, the default; a deprecated `Engine`
+under `engine="re"`)
 - `transliterate(name, text, language=None, engine=None)` — apply a map to
 text; `language:` selects one of the map's declared `languages`,
 activating the matching `when`-guarded rules (inert without a declared
-selection); `engine:` picks the engine for the call (`"re"`, the
-default, or `"wasm"`)
+selection); `engine:` picks the engine for the call (`"wasm"`, the
+default, or the deprecated `"re"`)
 
-== The wasm engine (opt-in)
+== The wasm engine (the default)
 
-The package can run the *reference* engine — the
+The package runs the *reference* engine — the
 https://github.com/interscript/interscript-rs[interscript-rs] map engine,
 the one every other runtime runs — embedded through wasmtime:
-
-[source,shell]
-----
-pip install "interscript[wasm]"
-----
 
 [source,python]
 ----
 import interscript
 
 interscript.add_load_path(".../maps/maps")        # its sibling libs/ comes along
-interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА", engine="wasm")
+interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
 # -> "nos Byaga BYAGA"
 ----
 
@@ -86,8 +87,21 @@ object (the six wasm-bindgen runtime imports, stubbed by role; only
 byte, and parsed inside. `interscript.wasm.MapLoader` resolves a map and
 its dependency closure over the load path (`.isc`, then `.iml`; earlier
 directories shadow later ones).
-- The regex executor remains the default; `engine=` selects per call.
-The switch of the default follows the parity record below.
+- The wasm engine is the default behind `load_map`/`transliterate`
+  (`INTERSCRIPT_ENGINE=re` overrides that for a process); `engine=`
+  selects per call.
+
+== The regex executor (deprecated)
+
+The in-package regex executor (`engine.py` over the `isc.py`/`parser.py`
+parsers and the `expr.py` expression layer) is *deprecated*: select it
+explicitly with `engine="re"` (or `INTERSCRIPT_ENGINE=re` for a whole
+process) — doing so emits a `DeprecationWarning`. It is byte-identical
+to the wasm engine on the whole rs golden capture (the record below) and
+is kept only so that callers pinned to its object shape (`Engine.tree`,
+`on_unsupported="skip"`, `skipped_unsupported`) can move; it is scheduled
+for removal. `on_unsupported` is its knob alone — the wasm engine has no
+skip mode, an unsupported construct is a load error there.
 
 === Parity record (wasm engine, maps release v3.3.2)
 
@@ -111,14 +125,20 @@ nightly and on dispatch (`.github/workflows/parity-full.yml`):
 
 Recorded 2026-12-03 through wasmtime-py 51.0.0 over the release asset
 (sha256 `0e932164…ad1b`): the whole capture on both legs, and the
-recorded subset on every pull request since. The second leg is the gate
-for deprecating the regex executor: the dispatch with `strict_re=true`
-must be green with zero deltas first.
+recorded subset on every pull request since. The second leg was the gate
+for deprecating the regex executor (zero deltas, the strict dispatch);
+every corpus map's own embedded tests are reported through the wasm
+engine by the same nightly run.
 
-== Measured coverage (2026-08-20)
+== Measured coverage
 
-The engine passes maps' own embedded tests with the following scores;
-remaining gaps are documented in the test suite:
+The wasm engine is the rs engine, and the capture above is the corpus's
+own embedded-test input set: through the wasm engine, 453 maps, 16 322
+embedded tests passed, 0 failed (the nightly `parity-full.yml` reports
+it; 16 322 / 16 322 golden rows byte-identical). The table below is the
+*regex executor's* record from before the deprecation (2026-08-20), kept
+for its history; it converged on the same 16 322 / 16 322 before the
+wasm engine became the default:
 
 |===
 |map |embedded tests |gap
