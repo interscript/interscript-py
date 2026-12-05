@@ -1,0 +1,28 @@
+[package]
+name = "interscript_native"
+version = "0.1.0"
+edition = "2021"
+description = "The interscript package's native engine: the interscript-rs core behind a PyO3 binding"
+license = "BSD-3-Clause"
+publish = false
+repository = "https://github.com/interscript/interscript-py"
+
+# The manifest sits at the repository root (maturin builds the crate that
+# shares pyproject.toml's directory); the binding's sources and its
+# PROVENANCE record are under ext/interscript_native, beside the Python
+# package (src/interscript).
+[lib]
+name = "interscript_native"
+path = "ext/interscript_native/src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+# One wheel per platform for every CPython >= 3.10 (the package's floor):
+# the wheel is built against the stable ABI (`abi3`), so a new CPython
+# minor needs no rebuild.
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
+# The engine from crates.io (ext/interscript_native/PROVENANCE.md; the
+# repository's Cargo.lock pins the exact version and everything it compiles
+# with). The engine alone, as the wasm module builds it: `ml` and `fetch`
+# are CLI-only.
+interscript_rs = { version = "0.4.3", package = "interscript", default-features = false }

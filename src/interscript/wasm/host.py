@@ -7,6 +7,11 @@ file with a PROVENANCE record. This package is a HOST: the import
 object, the memory contract, the status codes — no engine logic of its
 own, so every output is the engine's.
 
+It is the package's fallback engine: the one ``load_map``/``transliterate``
+run wherever the native extension is not built (``interscript.native``), and
+selectable per call with ``engine="wasm"``. The load-path loader both
+engines share is ``interscript.loader``.
+
 The contract, in full, is the module documentation on interscript-rs
 ``src/capi.rs`` and ``tools/wasm/README.md`` ("C ABI"); the reference
 host is ``tests/wasm_capi.rs``. What the host must do:
@@ -50,11 +55,13 @@ from wasmtime import (
     Store,
 )
 
+from ..errors import EngineError
+from ..loader import bundle_document, load_report
+
 __all__ = [
     "WasmEngine",
     "WasmEngineError",
     "WasmInvalidArgumentError",
-    "LoadedMap",
     "EXPORTS",
     "ISCRS_OK",
     "ISCRS_PARTIAL",
@@ -103,10 +110,8 @@ ISCRS_ERR_INVALID_ARGUMENT = -1
 ISCRS_ERR_ENGINE = -2
 ISCRS_ERR_PANIC = -3
 
-_BUNDLE_FORMAT = "interscript-isc-bundle"
 
-
-class WasmEngineError(Exception):
+class WasmEngineError(EngineError):
     """The engine refused a call: a map that did not parse or build, an
     unknown map or stage, a malformed bundle document. ``status`` is the
     C-ABI code (``-2`` engine, ``-3`` a caught panic) and ``message``
@@ -114,7 +119,6 @@ class WasmEngineError(Exception):
 
     def __init__(self, message: str, status: int = ISCRS_ERR_ENGINE) -> None:
         super().__init__(message)
-        self.message = message
         self.status = status
 
 
@@ -440,11 +444,8 @@ class WasmEngine:
         ``loadedNames``, ``failed``, ``failures``, ``ok``). A map that
         cannot build fails itself and its importers, the rest still
         load; only a malformed document raises."""
-        if isinstance(bundle, dict):
-            if "maps" not in bundle:
-                bundle = {"format": _BUNDLE_FORMAT, "version": 1, "maps": bundle}
-            bundle = json.dumps(bundle, ensure_ascii=False)
-        data = bundle.encode("utf-8") if isinstance(bundle, str) else bundle
+        document = bundle_document(bundle)
+        data = document.encode("utf-8") if isinstance(document, str) else document
         p, n = self._put(data)
         try:
             rc = self._call("iscrs_load_bundle", self._handle, p, n)
@@ -452,27 +453,7 @@ class WasmEngine:
             self._free(p, n)
         if rc not in (ISCRS_OK, ISCRS_PARTIAL):
             raise self._error(rc)
-        report = self.last_load_report() or {}
-        return self.report(report)
-
-    @staticmethod
-    def bundle_document(maps: dict[str, str]) -> bytes:
-        """Serialize ``{name: source}`` as the bundle document."""
-        return json.dumps({"format": _BUNDLE_FORMAT, "version": 1, "maps": maps}, ensure_ascii=False).encode("utf-8")
-
-    @staticmethod
-    def report(report: dict[str, Any]) -> dict[str, Any]:
-        """The engine's ``LoadReport`` with the JS facade's derived
-        fields: ``loadedNames`` and ``ok``."""
-        loaded = report.get("loaded", [])
-        failed = report.get("failed", [])
-        return {
-            "loaded": loaded,
-            "loadedNames": [m["name"] for m in loaded],
-            "failed": failed,
-            "failures": [f"{name}: {message}" for name, message in failed],
-            "ok": not failed,
-        }
+        return load_report(self.last_load_report() or {})
 
     # -- running -------------------------------------------------------------
 
@@ -513,38 +494,3 @@ class WasmEngine:
             return json.loads(self._out("iscrs_run_map_tests", self._handle, p, n))
         finally:
             self._free(p, n)
-
-
-class LoadedMap:
-    """One loaded map on a :class:`WasmEngine`, behind the engine
-    interface the facade knows (``transliterate(text, language=...)``) —
-    what ``interscript.load_map(name, engine="wasm")`` returns."""
-
-    def __init__(self, engine: WasmEngine, name: str, info: dict[str, Any] | None = None) -> None:
-        self.engine = engine
-        self.name = name
-        self.info: dict[str, Any] = info if info is not None else engine.map_info(name)
-
-    @property
-    def stages(self) -> list[str]:
-        return list(self.info.get("stages", []))
-
-    @property
-    def dependencies(self) -> list[str]:
-        return list(self.info.get("dependencies", []))
-
-    @property
-    def languages(self) -> list[str]:
-        return list(self.info.get("languages", []))
-
-    def transliterate(self, text: str, language: str | None = None) -> str:
-        return self.engine.transliterate(self.name, text, language)
-
-    def transliterate_stage(self, stage: str, text: str, language: str | None = None) -> str:
-        return self.engine.transliterate_stage(self.name, stage, text, language)
-
-    def run_tests(self) -> dict[str, Any]:
-        return self.engine.run_map_tests(self.name)
-
-    def __repr__(self) -> str:  # pragma: no cover - diagnostic
-        return f"LoadedMap({self.name!r}, engine={self.engine.version!r})"

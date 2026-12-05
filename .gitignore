@@ -3,3 +3,9 @@ __pycache__
 build/
 dist/
 *.egg-info
+
+# The native engine's build output (cargo's target directory), and the
+# extension an editable install drops into the Python package.
+/target/
+src/interscript/_native*.so
+src/interscript/_native*.pyd

@@ -1,36 +1,252 @@
 name: Release
 
+# Push a v* tag → PyPI trusted publishing. The tag must name the version
+# in pyproject.toml.
+#
+# The native engine is compiled into the package (maturin is the build
+# backend), so a release is one abi3 wheel per platform — every CPython
+# >= 3.10 installs the same wheel — plus the source distribution. Every
+# wheel is smoked on its own platform, at both ends of that range, before
+# anything is published.
+
 on:
   push:
     tags:
-    - "v*"
+      - "v*"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  release:
+  # One wheel per platform: maturin-action compiles — inside the manylinux
+  # image where the tag needs it, on the runner otherwise — and names each
+  # wheel with the oldest platform tag it is compatible with.
+  linux:
+    name: Wheel (manylinux-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: x86_64, target: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64, target: aarch64 }
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Build the wheel
+      uses: PyO3/maturin-action@v1
+      with:
+        target: ${{ matrix.target }}
+        args: --release --out dist --strip
+        manylinux: auto
+        sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wheel-manylinux-${{ matrix.arch }}
+        path: dist
+        if-no-files-found: error
+
+  musllinux:
+    name: Wheel (musllinux-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: x86_64, target: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64, target: aarch64 }
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Build the wheel
+      uses: PyO3/maturin-action@v1
+      with:
+        target: ${{ matrix.target }}
+        args: --release --out dist --strip
+        manylinux: musllinux_1_2
+        sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wheel-musllinux-${{ matrix.arch }}
+        path: dist
+        if-no-files-found: error
+
+  macos:
+    name: Wheel (macos-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, arch: x86_64, target: x86_64 }
+          - { os: macos-latest, arch: aarch64, target: aarch64 }
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Build the wheel
+      uses: PyO3/maturin-action@v1
+      with:
+        target: ${{ matrix.target }}
+        args: --release --out dist --strip
+        sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wheel-macos-${{ matrix.arch }}
+        path: dist
+        if-no-files-found: error
+
+  windows:
+    name: Wheel (windows-x86_64)
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Build the wheel
+      uses: PyO3/maturin-action@v1
+      with:
+        target: x64
+        args: --release --out dist --strip
+        sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wheel-windows-x86_64
+        path: dist
+        if-no-files-found: error
+
+  sdist:
+    name: Source distribution
     runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: PyO3/maturin-action@v1
+      with:
+        command: sdist
+        args: --out dist
+    - uses: actions/upload-artifact@v4
+      with:
+        name: sdist
+        path: dist
+        if-no-files-found: error
+
+  # The wheel of each platform, installed, on that platform: the native
+  # engine is in it and it converts. CPython 3.10 is the floor the wheels
+  # are built against (abi3-py310) and 3.15 the newest release — the same
+  # wheel serves both, which is the point of the stable ABI. musllinux is
+  # smoked inside Alpine, the only place it runs.
+  smoke:
+    name: Wheel smoke (${{ matrix.label }})
+    needs: [linux, musllinux, macos, windows]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10", label: manylinux-x86_64, wheel: "interscript-*manylinux*x86_64*.whl" }
+          - { os: ubuntu-latest, python: "3.15", label: manylinux-x86_64-cpython315, wheel: "interscript-*manylinux*x86_64*.whl" }
+          - { os: ubuntu-24.04-arm, python: "3.12", label: manylinux-aarch64, wheel: "interscript-*manylinux*aarch64*.whl" }
+          - { os: macos-15-intel, python: "3.12", label: macos-x86_64, wheel: "interscript-*macosx*x86_64*.whl" }
+          - { os: macos-latest, python: "3.12", label: macos-aarch64, wheel: "interscript-*macosx*arm64*.whl" }
+          - { os: windows-latest, python: "3.12", label: windows-x86_64, wheel: "interscript-*win_amd64*.whl" }
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        repository: interscript/maps
+        path: maps
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python }}
+    - uses: actions/download-artifact@v4
+      with:
+        path: dist
+        pattern: wheel-*
+        merge-multiple: true
+    - name: Install this platform's wheel (its dependencies come from the index)
+      run: pip install dist/${{ matrix.wheel }}
+    - name: Smoke
+      run: python tools/wheel_smoke.py "${{ github.workspace }}/maps/maps"
+
+  smoke-musl:
+    name: Wheel smoke (musllinux-x86_64)
+    needs: [musllinux]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        repository: interscript/maps
+        path: maps
+    - uses: actions/download-artifact@v4
+      with:
+        path: dist
+        pattern: wheel-musllinux-x86_64
+    - name: Smoke inside Alpine
+      run: |
+        docker run --rm -v "$PWD:/work" -w /work python:3.12-alpine sh -c '
+          pip install dist/interscript-*musllinux*x86_64*.whl &&
+          python tools/wheel_smoke.py maps/maps'
+
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    # Nothing is published before every wheel passed its smoke.
+    needs: [smoke, smoke-musl, sdist]
     permissions:
       id-token: write
       contents: write
       attestations: write
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
-      with:
-        python-version: "3.12"
     - uses: actions/checkout@v4
       with:
         repository: interscript/maps
         path: maps
-    - run: pip install build pytest
-    - run: pip install -e ".[dev]"
-    - run: pytest tests/ -v
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: actions/download-artifact@v4
+      with:
+        path: dist
+        pattern: wheel-*
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        path: dist
+        pattern: sdist
+        merge-multiple: true
+    - name: The tag names the version
+      if: startsWith(github.ref, 'refs/tags/')
+      run: |
+        version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+        test "v$version" = "$GITHUB_REF_NAME" || {
+          echo "::error::tag $GITHUB_REF_NAME does not name the version $version"; exit 1; }
+    - name: The suite against the built wheel, not a local build
+      run: |
+        pip install dist/interscript-*manylinux*x86_64*.whl pytest pyyaml onnx onnxruntime
+        python -c "import interscript; print('package under test:', interscript.__file__)"
+        python tools/wheel_smoke.py "$GITHUB_WORKSPACE/maps/maps"
+        pytest tests/ -v
       env:
         INTERSCRIPT_MAPS_PATH: ${{ github.workspace }}/maps/maps
-    - run: python -m build
     - uses: pypa/gh-action-pypi-publish@release/v1
     # Everything below runs AFTER a successful publish and must never
     # gate it. Org supply-chain layer (SOTA-2027): every release ships a

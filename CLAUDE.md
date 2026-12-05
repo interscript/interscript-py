@@ -8,7 +8,9 @@ direction: `interscript-models` README.
 
 - The engine parses `.imp`/`.isc` directly — no precompiled map
   modules, no monorepo bootstrap in the runtime path.
-- Release = push `v*` tag → PyPI trusted publishing. The publisher is
+- Release = push `v*` tag → PyPI trusted publishing: one abi3 wheel per
+  platform plus the sdist, each wheel smoked on its platform before
+  anything is published. The publisher is
   currently registered against the archived `secryst/secryst-py` and
   must be re-registered by the owner to this repo before any release
   can exchange credentials (the 0.2.1 blocker).
@@ -17,14 +19,26 @@ direction: `interscript-models` README.
   without it cannot execute maps that declare a vocalization step.
 - Measured coverage is stated against maps' own embedded tests — keep
   that honest; document gaps in the suite, not in prose.
-- The wasm engine (`src/interscript/wasm/`) is the interscript-rs engine
-  embedded through wasmtime — a HOST, no engine logic — and the default
-  behind `load_map`/`transliterate`. `engine_capi.wasm` is vendored
+- The native engine (`src/interscript/native/` over `interscript._native`,
+  a PyO3 binding whose sources are `ext/interscript_native/`) is the
+  interscript-rs engine linked into the package — a HOST, no engine
+  logic — and the DEFAULT behind `load_map`/`transliterate`. The engine
+  is the `interscript` crate from crates.io, never a path dependency: the
+  version in `Cargo.toml` must match `ext/interscript_native/PROVENANCE.md`,
+  and `Cargo.lock` is seeded from the engine's own lock — after an engine
+  bump run `python tools/native_lock_check.py --seed`, then the check;
+  never `cargo update`. The wheel is built against the stable ABI
+  (`abi3-py310`, the package's floor).
+- The wasm engine (`src/interscript/wasm/`) is the same engine embedded
+  through wasmtime — a HOST, no engine logic — and the FALLBACK: the
+  default routes to it wherever `interscript.native.available()` is
+  False, and `engine="wasm"` selects it. `engine_capi.wasm` is vendored
   with a `PROVENANCE` record (commit + sha256 + parity) and is rebuilt
   ONLY from that commit with interscript-rs `tools/wasm/build.sh`;
   replacing the module means re-recording the provenance AND the parity
   record. Its imports are stubbed by role, never by wasm-bindgen's
-  per-build hash.
+  per-build hash. The load-path loader, `src/interscript/loader.py`, is
+  shared by both engines.
 - The regex executor (`engine.py`, `isc.py`, `parser.py`, `expr.py`) is
   DEPRECATED: an explicit opt-in (`engine="re"` / `INTERSCRIPT_ENGINE=re`)
   that warns, kept because it was byte-identical on the whole golden
