@@ -8,12 +8,12 @@ ISO, UN, ALA-LC, ODNI, ICAO, DIN, and others).
 
 This version runs the *reference* engine — the
 https://github.com/interscript/interscript-rs[interscript-rs] map engine,
-the one every other runtime runs — embedded through wasmtime and
-vendored under the package: the map corpus is parsed inside the module,
-byte for byte the way `iscrs` parses it, with no pre-compiled map
-modules and no monorepo bootstrap. Point it at the map corpus and go.
-The former in-package regex executor is deprecated (below) and remains
-available as an explicit opt-in.
+the one every other runtime runs — compiled into the package as a native
+extension, with the same engine embedded through wasmtime as its fallback:
+the map corpus is parsed inside the engine, byte for byte the way `iscrs`
+parses it, with no pre-compiled map modules and no monorepo bootstrap.
+Point it at the map corpus and go. The former in-package regex executor is
+deprecated (below) and remains available as an explicit opt-in.
 
 Interscript turns transliteration standards from paper tables into
 executable, verifiable software: authority schemes encoded once in the
@@ -35,6 +35,12 @@ https://www.interscript.org[our site].
 pip install interscript
 ----
 
+A release is one abi3 wheel per platform — manylinux x86_64/aarch64,
+musllinux x86_64/aarch64, macOS x86_64/arm64, Windows x86_64 — and each
+serves every CPython 3.10 or newer with the native engine compiled in.
+Anywhere else pip builds the extension from the source distribution,
+which needs a Rust toolchain.
+
 == Usage
 
 [source,python]
@@ -42,8 +48,10 @@ pip install interscript
 import interscript
 
 interscript.add_load_path(".../interscript/maps/maps")
+interscript.transliterate("bgnpcgn-ukr-Cyrl-Latn-2019", "Антон Олегович")
+# -> "Anton Olehovych"
 interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
-# -> "nos Byaga BYAGA"
+# -> "nos Bjaga BJAGA"
 ----
 
 == API
@@ -51,28 +59,87 @@ interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
 - `add_load_path(path)` — register a directory containing `.imp`/`.isc` map files
 - `map_exist(name)` — check whether a map is available
 - `map_list()` — list all discoverable map names
-- `load_map(name, engine=None)` — load and cache a map (returns a
-`LoadedMap` under the wasm engine, the default; a deprecated `Engine`
-under `engine="re"`)
+- `load_map(name, engine=None)` — load and cache a map; returns a
+`LoadedMap` under the native and the wasm engines, a deprecated `Engine`
+under `engine="re"`
 - `transliterate(name, text, language=None, engine=None)` — apply a map to
 text; `language:` selects one of the map's declared `languages`,
 activating the matching `when`-guarded rules (inert without a declared
-selection); `engine:` picks the engine for the call (`"wasm"`, the
-default, or the deprecated `"re"`)
+selection); `engine:` picks the engine for the call (`"native"`, the
+default, `"wasm"`, or the deprecated `"re"`)
 
-== The wasm engine (the default)
+== The native engine (the default)
 
-The package runs the *reference* engine — the
+The package carries the *reference* engine — the
 https://github.com/interscript/interscript-rs[interscript-rs] map engine,
-the one every other runtime runs — embedded through wasmtime:
+the one every other runtime runs — as `interscript._native`, a
+https://github.com/PyO3/pyo3[PyO3] binding compiled into the wheel. It is
+the same engine the vendored `engine_capi.wasm` module is, linked instead
+of instantiated: maps are handed over as ISC source, byte for byte, and
+parsed inside. `interscript.native.NativeEngine` is a HOST over it — the
+engine interface the loader knows, the engine's refusals mapped to
+`interscript.errors.EngineError` — and holds no engine logic of its own.
+
+- The engine is not vendored: it is the `interscript` crate from
+  crates.io, a cargo dependency required in `Cargo.toml` and locked in
+  `Cargo.lock`. `ext/interscript_native/PROVENANCE.md` records the crate
+  version and the commit it was published from; `tests/test_native_provenance.py`
+  pins the manifest to that record.
+- The engine's own dependency versions come with it: `Cargo.lock` is
+  seeded from the engine's own lock, and `tools/native_lock_check.py`
+  fails when the versions the wheel compiles are not the engine's.
+- One engine belongs to one thread — `interscript.load_map` keeps one per
+  thread. Reached from another thread, an engine raises instead of racing.
+- Where the extension is not built — a pure-Python deployment of the
+  package's sources, for instance — the default routes to the wasm engine;
+  `interscript.native.available()` says which case you are in.
+
+=== Measured against the wasm engine
+
+One back-to-back pass over the maps release v3.3.2, process CPU time, on
+one laptop (Apple Silicon, Python 3.10.5, wasmtime-py 51.0.0, engine crate
+0.4.3) under a load average of about 30 — read them as ratios, not as
+benchmarks:
+
+|===
+| |native engine |wasm engine
+
+|first result after `import interscript`
+|0.03 s
+|1.6 s
+
+|one short name
+|2.3 µs
+|157 µs
+
+|a 5 100-character paragraph
+|0.07 s per million characters
+|0.11 s per million characters
+
+|the whole corpus loaded (464 maps)
+|12.0 s
+|16.3 s
+
+|peak RSS with the whole corpus loaded
+|620 MB
+|603 MB
+|===
+
+The wasm engine's per-call cost is its host's, not the engine's: a
+transliteration is about nine wasmtime-py export calls. On bulk text the
+two are close, and the wasm instance holds a slight edge in memory.
+
+== The wasm engine (the fallback)
+
+The same engine, embedded through wasmtime:
 
 [source,python]
 ----
 import interscript
 
 interscript.add_load_path(".../maps/maps")        # its sibling libs/ comes along
-interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
-# -> "nos Byaga BYAGA"
+interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА", engine="wasm")
+# -> "nos Bjaga BJAGA"
 ----
 
 - The module, `src/interscript/wasm/engine_capi.wasm`, is interscript-rs's
@@ -84,12 +151,13 @@ pins the bytes to the record; a rebuilt module re-records it.
 object (the six wasm-bindgen runtime imports, stubbed by role; only
 `getRandomValues` is ever reached), the memory contract, the status codes
 — and holds no engine logic: maps are handed over as ISC source, byte for
-byte, and parsed inside. `interscript.wasm.MapLoader` resolves a map and
-its dependency closure over the load path (`.isc`, then `.iml`; earlier
-directories shadow later ones).
-- The wasm engine is the default behind `load_map`/`transliterate`
-  (`INTERSCRIPT_ENGINE=re` overrides that for a process); `engine=`
-  selects per call.
+byte, and parsed inside.
+- It is the fallback — the engine `load_map`/`transliterate` run wherever
+the native engine is not built — and stays selectable per call
+(`engine="wasm"`); `INTERSCRIPT_ENGINE=wasm` makes it a process's default.
+- `interscript.loader.MapLoader` is the load-path loader both engines
+share: it resolves a map and its dependency closure over the load path
+(`.isc`, then `.iml`; earlier directories shadow later ones).
 
 == The regex executor (deprecated)
 
@@ -100,19 +168,23 @@ process) — doing so emits a `DeprecationWarning`. It is byte-identical
 to the wasm engine on the whole rs golden capture (the record below) and
 is kept only so that callers pinned to its object shape (`Engine.tree`,
 `on_unsupported="skip"`, `skipped_unsupported`) can move; it is scheduled
-for removal. `on_unsupported` is its knob alone — the wasm engine has no
-skip mode, an unsupported construct is a load error there.
+for removal. `on_unsupported` is its knob alone — the native and wasm
+engines have no skip mode, an unsupported construct is a load error there.
 
-=== Parity record (wasm engine, maps release v3.3.2)
+=== Parity record (maps release v3.3.2)
 
 `tests_parity/` replays the interscript-rs golden capture
-(`tests/golden/isc-wf0.jsonl`, 16 322 rows over 453 maps) through the
-wasm engine and the regex executor over the same maps release — the
-recorded subset (200 rows) on every pull request, the whole capture
-nightly and on dispatch (`.github/workflows/parity-full.yml`):
+(`tests/golden/isc-wf0.jsonl`, 16 322 rows over 453 maps) through every
+engine over the same maps release — the recorded subset (200 rows) on
+every pull request, the whole capture nightly and on dispatch
+(`.github/workflows/parity-full.yml`):
 
 |===
 |leg |rows |deltas
+
+|native engine vs the rs golden bytes
+|16 322 / 453 maps (461 loaded)
+|0
 
 |wasm engine vs the rs golden bytes
 |16 322 / 453 maps (461 loaded)
@@ -123,22 +195,23 @@ nightly and on dispatch (`.github/workflows/parity-full.yml`):
 |0
 |===
 
-Recorded 2026-12-03 through wasmtime-py 51.0.0 over the release asset
-(sha256 `0e932164…ad1b`): the whole capture on both legs, and the
-recorded subset on every pull request since. The second leg was the gate
-for deprecating the regex executor (zero deltas, the strict dispatch);
-every corpus map's own embedded tests are reported through the wasm
-engine by the same nightly run.
+Recorded 2026-12-03 through wasmtime-py 51.0.0 and 2026-12-05 through the
+native engine (crate 0.4.3), over the release asset (sha256
+`0e932164…ad1b`): the whole capture on every leg, and the recorded
+subset on every pull request since. The regex-executor leg was the gate
+for deprecating it (zero deltas, the strict dispatch); every corpus map's
+own embedded tests are reported through the native and the wasm engine by
+the same nightly run.
 
 == Measured coverage
 
-The wasm engine is the rs engine, and the capture above is the corpus's
-own embedded-test input set: through the wasm engine, 453 maps, 16 322
+Both engines are the rs engine, and the capture above is the corpus's
+own embedded-test input set: through each of them, 453 maps, 16 322
 embedded tests passed, 0 failed (the nightly `parity-full.yml` reports
-it; 16 322 / 16 322 golden rows byte-identical). The table below is the
-*regex executor's* record from before the deprecation (2026-08-20), kept
-for its history; it converged on the same 16 322 / 16 322 before the
-wasm engine became the default:
+it; 16 322 / 16 322 golden rows byte-identical through both). The table
+below is the *regex executor's* record from before the deprecation
+(2026-08-20), kept for its history; it converged on the same
+16 322 / 16 322 before the wasm engine became the default:
 
 |===
 |map |embedded tests |gap
@@ -168,9 +241,35 @@ wasm engine became the default:
 - `engine.py` — executor: parallel subs (longest-match-wins + word-aware
   casing), `subst` regex, `run` (dependency-aliased dotted targets),
   compose/decompose, downcase/upcase/titlecase
+- `native/` — the native engine: `host.py` (`NativeEngine`, the host over
+  the `interscript._native` extension)
+- `loader.py` — the load-path loader both engines share: dependency-first
+  loading, `.isc` then `.iml`, a `maps/` directory's sibling `libs/`
+- `errors.py` — `EngineError`, the base every engine raises
 - `wasm/` — the wasm engine: `host.py` (the wasmtime host over the vendored
-  interscript-rs module), `loader.py` (dependency-first loading over the
-  load path), `engine_capi.wasm` + `PROVENANCE`
+  interscript-rs module), `engine_capi.wasm` + `PROVENANCE`
+- `ext/interscript_native/` + `Cargo.toml`/`Cargo.lock` — the PyO3 binding
+  over the `interscript` crate, and the lock it is built with
+
+== Development
+
+A source checkout compiles the native engine on install and needs a Rust
+toolchain. The suite runs with the native engine as the default, and with
+`INTERSCRIPT_ENGINE=wasm` as the fallback leg:
+
+[source,shell]
+----
+pip install -e ".[dev]"
+pytest tests/                            # the native engine is the default
+INTERSCRIPT_ENGINE=wasm pytest tests/    # the wasm engine is the default
+pytest tests_parity/                     # every engine against the golden capture
+python tools/native_lock_check.py        # the engine's dependencies are its own
+----
+
+Bumping the engine crate is an owner decision: change the version in
+`Cargo.toml`, reseed the lock (`python tools/native_lock_check.py --seed`),
+review `git diff Cargo.lock`, and replay the whole capture
+(`PARITY_FULL=1 pytest tests_parity/`).
 
 == Sibling runtimes
 

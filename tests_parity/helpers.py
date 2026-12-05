@@ -1,19 +1,20 @@
-"""Shared plumbing for the wasm-engine parity suite (interscript-py#59).
+"""Shared plumbing for the engine parity suite (interscript-py#59).
 
-Both Python engines over the SAME corpus sources, row by row against the
+Every engine over the SAME corpus sources, row by row against the
 interscript-rs golden capture:
 
   * the corpus — the maps release (``.isc`` + ``.iml``), located by
     ``INTERSCRIPT_MAPS_PATH`` (its ``../libs`` sibling comes along);
   * the golden capture — interscript-rs ``tests/golden/isc-wf0.jsonl``,
     located by ``INTERSCRIPT_GOLDEN`` or a sibling checkout;
-  * the two engines — ``re`` (``interscript.engine``) through the
-    facade, ``wasm`` (``interscript.wasm``) through the same facade.
+  * the engines, all through the facade — ``re`` (``interscript.engine``,
+    the deprecated regex executor), ``wasm`` (``interscript.wasm``) and
+    ``native`` (``interscript.native``, where it is built).
 
 An *outcome* is what an engine did with a row: the bytes, or the error
-class it raised. The wasm leg normalizes an engine error the way the
-rs harness does (``\\0error:<message>``) so the golden's error rows
-compare like outputs.
+class it raised. The wasm and native legs normalize an engine error the
+way the rs harness does (``\\0error:<message>``) so the golden's error
+rows compare like outputs.
 """
 
 from __future__ import annotations
@@ -120,8 +121,15 @@ def wasmtime_version() -> str:
     return importlib.metadata.version("wasmtime")
 
 
+def native_available() -> bool:
+    """Whether the native engine is built in this interpreter."""
+    from interscript import native
+
+    return native.available()
+
+
 # ----------------------------------------------------------------------
-# The two engines, behind the one facade
+# The engines, behind the one facade
 # ----------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -143,15 +151,24 @@ def re_outcome(map_name: str, src: str) -> Outcome:
     return outcome(lambda: facade.load_map(map_name, engine="re").transliterate(src))
 
 
-def wasm_outcome(map_name: str, src: str) -> Outcome:
-    """The wasm engine through the facade; an engine error is the
+def engine_outcome(kind: str, map_name: str, src: str) -> Outcome:
+    """A compiled engine — ``wasm`` or ``native`` — through the facade,
+    selected explicitly so that nothing routes; an engine error is the
     ``\\0error:<message>`` value of the rs harness."""
     def run() -> str:
         try:
-            return facade.load_map(map_name, engine="wasm").transliterate(src)
+            return facade.load_map(map_name, engine=kind).transliterate(src)
         except Exception as e:  # noqa: BLE001
             return f"\0error:{getattr(e, 'message', None) or e}"
     return outcome(run)
+
+
+def wasm_outcome(map_name: str, src: str) -> Outcome:
+    return engine_outcome("wasm", map_name, src)
+
+
+def native_outcome(map_name: str, src: str) -> Outcome:
+    return engine_outcome("native", map_name, src)
 
 
 def use_load_path(maps_dir: Path = MAPS_DIR) -> None:
@@ -167,16 +184,16 @@ class Delta:
     map: str
     src: str
     golden: str
-    re: Outcome | None
-    wasm: Outcome
+    #: leg -> what that engine produced for the row
+    got: dict[str, Outcome]
 
 
 def describe(d: Delta) -> str:
     def show(o: Outcome) -> str:
         return json.dumps(o.out, ensure_ascii=False) if o.ok else f"throws {o.error}"
 
-    re_part = "" if d.re is None else f"  re={show(d.re)}"
+    legs = "".join(f"  {leg}={show(o)}" for leg, o in d.got.items())
     return (
-        f"{d.map}: {json.dumps(d.src, ensure_ascii=False)}  wasm={show(d.wasm)}{re_part}"
+        f"{d.map}: {json.dumps(d.src, ensure_ascii=False)}{legs}"
         f"  golden={json.dumps(d.golden, ensure_ascii=False)}"
     )

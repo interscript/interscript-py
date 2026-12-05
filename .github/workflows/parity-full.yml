@@ -1,12 +1,14 @@
 name: parity-full
 
-# interscript-py#59 — the FULL wasm-engine parity suite: every row of the
-# rs golden capture (16 322 rows over 453 maps) through the wasm engine
-# and the regex executor, over the maps release, byte for byte:
+# interscript-py#59 — the FULL engine parity suite: every row of the rs
+# golden capture (16 322 rows over 453 maps) through every engine over
+# the maps release, byte for byte:
 #
-#   wasm === golden   — the gate; the module is the rs engine, so the
-#                       capture is its own output (always asserted);
-#   re   === wasm     — the record the regex executor's deprecation gates
+#   native === golden — the gate for the default engine (the rs engine
+#                       linked into the package; asserted);
+#   wasm   === golden  — the same gate for the fallback engine (always
+#                       asserted);
+#   re     === wasm    — the record the regex executor's deprecation gates
 #                       on. Reported by default; asserted with zero
 #                       deltas when strict_re is set — THE REMOVAL GATE:
 #                       a dispatch with strict_re=true must be green
@@ -43,7 +45,7 @@ jobs:
     # The job name carries the release literally: the `env` context is
     # not available in a job's `name:` (GitHub rejects the workflow
     # file), so this mirrors MAPS_RELEASE by hand.
-    name: Full wasm-engine parity (whole golden corpus, maps v3.3.2)
+    name: Full engine parity (whole golden corpus, maps v3.3.2)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -51,7 +53,13 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
     - run: pip install -e ".[dev]"
+    # The native leg skips where the engine is not built: a skipped gate
+    # is no gate, so the build is asserted before the run.
+    - name: The native engine is built
+      run: python -c "import sys, interscript.native as n; sys.exit(0 if n.available() else 'the native engine was not built')"
     - name: Fetch the maps release (asset + sha256 sidecar, via the API)
       env:
         GH_TOKEN: ${{ github.token }}

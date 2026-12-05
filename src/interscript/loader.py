@@ -1,8 +1,11 @@
-"""Loading maps into a :class:`~interscript.wasm.host.WasmEngine` from a
-load path — the lazy, dependency-first loader behind the facade.
+"""Loading maps into an engine from a load path — the lazy,
+dependency-first loader behind the facade.
 
-The engine takes ISC SOURCE and needs a map's dependencies loaded before
-the map itself (``iscrs_load_map`` names every one that is not). This
+The same loader serves both engines — ``interscript.wasm.WasmEngine`` and
+``interscript.native.NativeEngine``, anything with the
+:class:`EngineProtocol` surface. An engine takes ISC SOURCE and needs a
+map's dependencies loaded before the map itself (the load names every one
+that is not). This
 module is the closure walker a lazy host runs before loading: it finds a
 map's file on the load path, reads the ``dependency "x"`` declarations
 off the source, loads the dependencies depth-first, then the map. The
@@ -18,27 +21,36 @@ way every runtime honours it: a load-path directory named ``<root>/maps``
 brings its sibling ``<root>/libs`` along (interscript-rs
 ``locate::default_load_path`` loads ``maps/maps`` + ``maps/libs``).
 
-Sources cross the boundary byte-for-byte: files are read as bytes and
+Sources reach the engine byte-for-byte: files are read as bytes and
 never re-encoded, so the bytes the engine parses are the bytes ``iscrs``
 parses.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Protocol
 
-from .host import LoadedMap, WasmEngine, WasmEngineError
+from .errors import EngineError
 
 __all__ = [
+    "BUNDLE_FORMAT",
+    "EngineProtocol",
+    "LoadedMap",
     "MapLoader",
+    "bundle_document",
     "bundle_sources",
     "library_dirs",
     "load_path_dirs",
+    "load_report",
     "locate",
     "map_dependencies",
 ]
+
+#: The bundle document's ``format`` — the envelope both engines load.
+BUNDLE_FORMAT = "interscript-isc-bundle"
 
 #: A ``dependency "x"`` / ``dependency "x" as alias`` declaration — the
 #: target is the first quoted string. Matched anywhere a declaration may
@@ -107,6 +119,90 @@ def bundle_sources(dirs: list[Path]) -> dict[str, str]:
     return sources
 
 
+class EngineProtocol(Protocol):
+    """What the loader and :class:`LoadedMap` need from an engine. The wasm
+    host (``interscript.wasm.WasmEngine``) and the native host
+    (``interscript.native.NativeEngine``) both provide it: maps handed
+    over as ISC source and parsed inside, ``MapInfo`` dicts back."""
+
+    version: str
+
+    def has_map(self, name: str) -> bool: ...
+
+    def load_map(self, name: str, source: str | bytes) -> dict[str, Any]: ...
+
+    def map_info(self, name: str) -> dict[str, Any]: ...
+
+    def load_bundle(self, bundle: str | bytes | dict[str, Any]) -> dict[str, Any]: ...
+
+    def transliterate(self, name: str, text: str, language: str | None = None) -> str: ...
+
+    def transliterate_stage(self, name: str, stage: str, text: str, language: str | None = None) -> str: ...
+
+    def run_map_tests(self, name: str) -> dict[str, Any]: ...
+
+
+def bundle_document(bundle: str | bytes | dict[str, Any]) -> str | bytes:
+    """A bundle as the document the engines take: a ``str`` or ``bytes``
+    document as it is, a ``dict`` serialized — a bare ``{name: source}``
+    map wrapped in the bundle envelope first."""
+    if isinstance(bundle, dict):
+        if "maps" not in bundle:
+            bundle = {"format": BUNDLE_FORMAT, "version": 1, "maps": bundle}
+        return json.dumps(bundle, ensure_ascii=False)
+    return bundle
+
+
+def load_report(report: dict[str, Any]) -> dict[str, Any]:
+    """An engine's ``LoadReport`` with the JS facade's derived fields:
+    ``loadedNames`` and ``ok``."""
+    loaded = report.get("loaded", [])
+    failed = report.get("failed", [])
+    return {
+        "loaded": loaded,
+        "loadedNames": [m["name"] for m in loaded],
+        "failed": failed,
+        "failures": [f"{name}: {message}" for name, message in failed],
+        "ok": not failed,
+    }
+
+
+class LoadedMap:
+    """One loaded map on an engine, behind the engine interface the facade
+    knows (``transliterate(text, language=...)``) — what
+    ``interscript.load_map(name)`` returns under the native and the wasm
+    engines."""
+
+    def __init__(self, engine: EngineProtocol, name: str, info: dict[str, Any] | None = None) -> None:
+        self.engine = engine
+        self.name = name
+        self.info: dict[str, Any] = info if info is not None else engine.map_info(name)
+
+    @property
+    def stages(self) -> list[str]:
+        return list(self.info.get("stages", []))
+
+    @property
+    def dependencies(self) -> list[str]:
+        return list(self.info.get("dependencies", []))
+
+    @property
+    def languages(self) -> list[str]:
+        return list(self.info.get("languages", []))
+
+    def transliterate(self, text: str, language: str | None = None) -> str:
+        return self.engine.transliterate(self.name, text, language)
+
+    def transliterate_stage(self, stage: str, text: str, language: str | None = None) -> str:
+        return self.engine.transliterate_stage(self.name, stage, text, language)
+
+    def run_tests(self) -> dict[str, Any]:
+        return self.engine.run_map_tests(self.name)
+
+    def __repr__(self) -> str:  # pragma: no cover - diagnostic
+        return f"LoadedMap({self.name!r}, engine={self.engine.version!r})"
+
+
 class MapLoader:
     """A lazy, dependency-first loader over a load path.
 
@@ -117,7 +213,7 @@ class MapLoader:
     A dependency cycle is refused before it recurses.
     """
 
-    def __init__(self, engine: WasmEngine, dirs: list[Path] | Callable[[], list[Path]]) -> None:
+    def __init__(self, engine: EngineProtocol, dirs: list[Path] | Callable[[], list[Path]]) -> None:
         self.engine = engine
         # The load path is read on every resolution, so a path added
         # after the loader was built is honoured (the facade's list is
@@ -155,8 +251,8 @@ class MapLoader:
         path = locate(self.dirs, name)
         if path is None:
             if any((base / f"{name}.imp").is_file() for base in self.dirs):
-                raise WasmEngineError(
-                    f'legacy .imp map "{name}" (Ruby DSL); the wasm engine runs .isc/.iml only'
+                raise EngineError(
+                    f'legacy .imp map "{name}" (Ruby DSL); the engines take .isc/.iml sources only'
                 )
             raise FileNotFoundError(
                 f"map {name!r} not found in load paths "
@@ -174,7 +270,7 @@ class MapLoader:
         before its importer, the map itself last. A dependency that
         resolves to nothing names both ends."""
         if name in _visiting:
-            raise WasmEngineError("dependency cycle: " + " -> ".join((*_visiting, name)))
+            raise EngineError("dependency cycle: " + " -> ".join((*_visiting, name)))
         out: list[str] = []
         for dep in map_dependencies(self.read(name)):
             if dep in out:
@@ -205,7 +301,7 @@ class MapLoader:
             for target in self.closure(name):
                 self._load_one(target)
             return self._cache[name]
-        except (WasmEngineError, FileNotFoundError, OSError) as e:
+        except (EngineError, FileNotFoundError, OSError) as e:
             self._failed[name] = e
             raise
 
@@ -220,7 +316,7 @@ class MapLoader:
             else:
                 # Loaded as someone's dependency: adopt the built document.
                 info = self.engine.map_info(name)
-        except (WasmEngineError, FileNotFoundError, OSError) as e:
+        except (EngineError, FileNotFoundError, OSError) as e:
             self._failed[name] = e
             raise
         self._stale.discard(name)

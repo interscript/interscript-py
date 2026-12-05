@@ -6,12 +6,16 @@ run, compiled to wasm32-unknown-unknown with its C ABI
 (interscript-rs ``src/capi.rs``) and vendored under this package with a
 ``PROVENANCE`` record (the commit, the sha256, the toolchain). This
 package is a HOST over it — the import object, the memory contract, the
-status codes, a loader — and holds no engine logic of its own.
+status codes — and holds no engine logic of its own.
 
-Requires ``wasmtime`` (a dependency of interscript); this is the
-facade's default engine (``interscript.load_map``/``transliterate``).
+It is the package's fallback engine: the one ``interscript.load_map`` /
+``transliterate`` run wherever the native extension
+(``interscript._native``) is not built, and selectable per call
+(``engine="wasm"``). Requires ``wasmtime`` (a dependency of interscript).
+The load-path loader is the one both engines share: ``interscript.loader``.
 
-    from interscript.wasm import WasmEngine, MapLoader
+    from interscript.wasm import WasmEngine
+    from interscript.loader import MapLoader
 
     with WasmEngine() as engine:                     # one engine handle
         engine.load_map("var-Cyrl", source)          # ISC source, verbatim
@@ -28,7 +32,6 @@ from .host import (
     ISCRS_ERR_PANIC,
     ISCRS_OK,
     ISCRS_PARTIAL,
-    LoadedMap,
     WasmEngine,
     WasmEngineError,
     WasmInvalidArgumentError,
@@ -36,7 +39,6 @@ from .host import (
     wasm_module_path,
     wasm_sha256,
 )
-from .loader import MapLoader, map_dependencies
 
 __all__ = [
     "EXPORTS",
@@ -45,12 +47,9 @@ __all__ = [
     "ISCRS_ERR_INVALID_ARGUMENT",
     "ISCRS_ERR_ENGINE",
     "ISCRS_ERR_PANIC",
-    "LoadedMap",
-    "MapLoader",
     "WasmEngine",
     "WasmEngineError",
     "WasmInvalidArgumentError",
-    "map_dependencies",
     "module_version",
     "wasm_module_path",
     "wasm_sha256",
