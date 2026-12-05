@@ -190,4 +190,4 @@ direction].
 
 == License
 
-BSD-2-Clause. See link:LICENSE.adoc[LICENSE.adoc].
+BSD-3-Clause. See link:LICENSE.adoc[LICENSE.adoc].
