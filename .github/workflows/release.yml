@@ -8,6 +8,9 @@ name: Release
 # >= 3.10 installs the same wheel — plus the source distribution. Every
 # wheel is smoked on its own platform, at both ends of that range, before
 # anything is published.
+#
+# A dispatch on a tag is the same release, run by hand. A dispatch on a
+# branch is a rehearsal of all of the above and publishes nothing.
 
 on:
   push:
@@ -247,14 +250,16 @@ jobs:
         pytest tests/ -v
       env:
         INTERSCRIPT_MAPS_PATH: ${{ github.workspace }}/maps/maps
-    - uses: pypa/gh-action-pypi-publish@release/v1
+    # Only a tag run publishes: the pushed v* tag, or a dispatch on it.
+    - name: Publish to PyPI (trusted publishing)
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: pypa/gh-action-pypi-publish@release/v1
     # Everything below runs AFTER a successful publish and must never
     # gate it. Org supply-chain layer (SOTA-2027): every release ships a
     # CycloneDX 1.6 JSON SBOM + sha256 sidecar (house sidecar pattern)
     # and build provenance attestations (gh attestation-compatible).
-    # Owner-gated releases: these steps are PREPARED here and run on the
-    # next owner-dispatched release.
     - name: Emit CycloneDX SBOM (cyclonedx-py over the installed environment)
+      if: startsWith(github.ref, 'refs/tags/')
       id: sbom
       run: |
         pip install cyclonedx-bom
@@ -266,7 +271,8 @@ jobs:
           > "interscript-${version}.cdx.json.sha256"
         echo "version=${version}" >> "$GITHUB_OUTPUT"
         ls -la "interscript-${version}.cdx.json"*
-    - name: Attest build provenance (sdist + wheel + SBOM)
+    - name: Attest build provenance (sdist + wheels + SBOM)
+      if: startsWith(github.ref, 'refs/tags/')
       continue-on-error: true
       uses: actions/attest-build-provenance@v4
       with:
@@ -275,6 +281,7 @@ jobs:
           dist/interscript-*.whl
           interscript-${{ steps.sbom.outputs.version }}.cdx.json
     - name: Attach SBOM + sidecar to the GitHub release
+      if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v3
       with:
         tag_name: v${{ steps.sbom.outputs.version }}
