@@ -202,6 +202,7 @@ jobs:
       with:
         path: dist
         pattern: wheel-musllinux-x86_64
+        merge-multiple: true
     - name: Smoke inside Alpine
       run: |
         docker run --rm -v "$PWD:/work" -w /work python:3.12-alpine sh -c '

@@ -20,6 +20,10 @@ import interscript
 from interscript import native
 from interscript.native import NativeEngine
 
+# The cases transliterate Cyrillic and German, and a Windows console
+# defaults to cp1252: the smoke's own output must survive any console.
+sys.stdout.reconfigure(encoding="utf-8")
+
 CASES = (
     ("bgnpcgn-ukr-Cyrl-Latn-2019", "Антон", "Anton"),
     ("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА", "nos Bjaga BJAGA"),
