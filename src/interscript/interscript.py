@@ -1,15 +1,20 @@
-"""Interscript Python runtime — the wasm map engine, the regex executor opt-in.
+"""Interscript Python runtime — the native map engine, with the wasm
+engine as its fallback and the regex executor as an opt-in.
 
 Public API (compatible with the pre-compiled module interface):
     map_exist(name), map_list(), load_map(name), transliterate(name, text)
 
-Two engines sit behind ``load_map``/``transliterate``, selected per
+Three engines sit behind ``load_map``/``transliterate``, selected per
 call by ``load_map(..., engine=...)`` or by the module default
-(``default_engine()`` — ``$INTERSCRIPT_ENGINE``, else ``"wasm"``):
+(``default_engine()`` — ``$INTERSCRIPT_ENGINE``, else ``"native"``):
 
-* ``"wasm"`` — the interscript-rs engine embedded through wasmtime
-  (``interscript.wasm``): the same engine every other runtime runs, the
-  map sources parsed inside the module. The default.
+* ``"native"`` — the interscript-rs engine compiled into the package
+  (``interscript.native``, a PyO3 binding): the same engine every other
+  runtime runs, the map sources parsed inside it. The default wherever it
+  is built; where it is not (the package's sources deployed without the
+  extension) the default routes to the wasm engine.
+* ``"wasm"`` — the same engine embedded through wasmtime
+  (``interscript.wasm``): the fallback, and selectable per call.
 * ``"re"`` — DEPRECATED: the regex executor over the in-package ISC/IMP
   parsers (``engine.py``, ``isc.py``, ``parser.py``). Byte-identical to
   the wasm engine on the rs golden capture (tests_parity/); kept as an
@@ -22,13 +27,11 @@ import os
 import threading
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from . import native
 from .engine import Engine, ExecutionError
+from .loader import LoadedMap, MapLoader
 from .parser import parse_file
-
-if TYPE_CHECKING:  # wasmtime is a core dependency; the wasm package imports lazily
-    from .wasm import LoadedMap
 
 __all__ = [
     "map_exist", "map_list", "load_map", "unload_map", "transliterate",
@@ -43,21 +46,27 @@ _load_paths: list[Path] = (
 _cache: dict[str, Engine] = {}
 
 #: The engines ``load_map`` can run on.
-ENGINES = ("wasm", "re")
+ENGINES = ("native", "wasm", "re")
 # The engine behind load_map()/transliterate() when a call does not
-# choose one: the wasm engine (interscript-py#59), overridable
-# process-wide for the deprecated regex executor.
-_DEFAULT_ENGINE = os.environ.get("INTERSCRIPT_ENGINE", "wasm")
+# choose one: the native engine (interscript._native), overridable
+# process-wide. Where it is not built, the default routes to the wasm
+# engine — an explicit ``engine="native"`` raises instead.
+_DEFAULT_ENGINE = os.environ.get("INTERSCRIPT_ENGINE", "native")
 if _DEFAULT_ENGINE not in ENGINES:
     raise ValueError(f"INTERSCRIPT_ENGINE={_DEFAULT_ENGINE!r}; expected one of {ENGINES}")
-# One wasm engine per thread (an instance is single-threaded); the
-# compiled module is shared process-wide.
-_wasm_local = threading.local()
+# One engine per thread (an engine is single-threaded inside); the wasm
+# module is compiled once process-wide.
+_local = threading.local()
 _re_deprecation_warned = False
 
 _RE_DEPRECATION = (
     "the regex executor (engine='re') is deprecated and will be removed in a "
-    "future release; the wasm engine is the default"
+    "future release; the native engine is the default"
+)
+
+_NATIVE_UNAVAILABLE = (
+    "the native engine (interscript._native) is not built in this interpreter — "
+    'the package was deployed without its extension; use engine="wasm"'
 )
 
 
@@ -80,19 +89,40 @@ def _select_engine(engine: str | None) -> str:
     return kind
 
 
-def _wasm_loader():
-    loader = getattr(_wasm_local, "loader", None)
+def _thread_loader(name: str, build) -> MapLoader:
+    """This thread's loader under ``name``, built on first use."""
+    loader = getattr(_local, name, None)
     if loader is None:
+        loader = build()
+        setattr(_local, name, loader)
+    return loader
+
+
+def _wasm_loader() -> MapLoader:
+    """This thread's wasm engine, behind a loader over the load path."""
+
+    def build() -> MapLoader:
         try:
-            from .wasm import MapLoader, WasmEngine
+            from .wasm import WasmEngine
         except ImportError as e:  # pragma: no cover - a broken install
             raise ImportError(
                 "the wasm engine needs wasmtime-py, a dependency of "
                 "interscript — reinstall the package (pip install --force-reinstall interscript)"
             ) from e
-        loader = MapLoader(WasmEngine(), lambda: _load_paths)
-        _wasm_local.loader = loader
-    return loader
+        return MapLoader(WasmEngine(), lambda: _load_paths)
+
+    return _thread_loader("wasm", build)
+
+
+def _native_loader() -> MapLoader:
+    """This thread's native engine, behind a loader over the load path."""
+
+    def build() -> MapLoader:
+        from .native import NativeEngine
+
+        return MapLoader(NativeEngine(), lambda: _load_paths)
+
+    return _thread_loader("native", build)
 
 
 def add_load_path(path: str | Path) -> None:
@@ -125,12 +155,14 @@ def map_list() -> list[str]:
 def unload_map(map_name: str) -> None:
     """Drop a cached engine. Callers that regenerate a map under the
     same name (the Ruby bridge's synthetic documents) must evict the
-    stale engine. On the wasm engine the built map stays in the module
-    (it cannot unload); the next load re-reads the file and replaces it."""
+    stale engine. On the native and the wasm engines the built map stays
+    in the engine (it cannot unload); the next load re-reads the file
+    and replaces it."""
     _cache.pop(map_name, None)
-    loader = getattr(_wasm_local, "loader", None)
-    if loader is not None:
-        loader.evict(map_name)
+    for name in ("wasm", "native"):
+        loader = getattr(_local, name, None)
+        if loader is not None:
+            loader.evict(map_name)
 
 
 def load_map(
@@ -139,13 +171,20 @@ def load_map(
     """Load, build and cache a map; returns an object with
     ``transliterate(text, language=...)``.
 
-    ``engine`` selects the engine for this call (``"wasm"`` or the
-    deprecated ``"re"``, see ``ENGINES``); ``None`` is the module
-    default. ``on_unsupported`` is the regex executor's knob
-    (``"raise"``/``"skip"``); the wasm engine has no skip mode — an
-    unsupported construct is a load error there whatever the flag
-    says."""
+    ``engine`` selects the engine for this call (``ENGINES``); ``None``
+    is the module default. The default routes to the wasm engine where
+    the native engine is not built; an explicit ``engine="native"``
+    raises there instead. ``on_unsupported`` is the regex executor's knob
+    (``"raise"``/``"skip"``); the native and wasm engines have no skip
+    mode — an unsupported construct is a load error there whatever the
+    flag says."""
     kind = _select_engine(engine)
+    if kind == "native":
+        if native.available():
+            return _native_loader().load(map_name)
+        if engine is not None:
+            raise ImportError(_NATIVE_UNAVAILABLE)
+        kind = "wasm"
     if kind == "wasm":
         return _wasm_loader().load(map_name)
     if map_name in _cache:

@@ -37,23 +37,39 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python }}
+    # The install compiles the native engine (maturin is the build
+    # backend), and the suite runs twice: with the native engine as the
+    # default, then with the wasm engine as the default — the fallback
+    # leg, the one a deployment of the package's sources without the
+    # extension runs.
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
     - run: pip install -e ".[dev]"
+    - name: The native engine is built
+      run: python -c "import sys, interscript.native as n; sys.exit(0 if n.available() else 'the native engine was not built')"
     - run: pytest tests/ -v
       env:
         INTERSCRIPT_MAPS_PATH: ${{ github.workspace }}/maps/maps
+    - name: PyTest — the wasm engine as the default (the fallback leg)
+      run: pytest tests/ -v
+      env:
+        INTERSCRIPT_ENGINE: wasm
+        INTERSCRIPT_MAPS_PATH: ${{ github.workspace }}/maps/maps
+    - name: The engine's dependencies are the engine's own versions
+      run: python tools/native_lock_check.py
 
-  # interscript-py#59 — the wasm engine (interscript.wasm, the vendored
-  # interscript-rs module) against the rs golden capture, per pull
-  # request: the recorded SUBSET (first 20 rows of each of the 10 parity
-  # maps — 200 rows) over the maps release, wasm === golden and the
-  # regex executor === wasm, byte for byte. The whole capture (16 322
-  # rows, every map, ~380 MiB of linear memory, ~25 min) replays nightly
-  # and on dispatch: .github/workflows/parity-full.yml.
-  wasm-parity:
+  # interscript-py#59 — the engines against the rs golden capture, per
+  # pull request: the recorded SUBSET (first 20 rows of each of the 10
+  # parity maps — 200 rows) over the maps release — the native engine
+  # === golden, the wasm engine === golden, and the regex executor ===
+  # wasm, byte for byte. The whole capture (16 322 rows, every map, ~380
+  # MiB of linear memory, ~25 min) replays nightly and on dispatch:
+  # .github/workflows/parity-full.yml.
+  engine-parity:
     # The job name carries the release literally: the `env` context is
     # not available in a job's `name:` (GitHub rejects the workflow
     # file), so this mirrors MAPS_RELEASE by hand.
-    name: Wasm engine parity (golden subset, maps v3.3.2)
+    name: Engine parity (golden subset, maps v3.3.2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -61,7 +77,15 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
     - run: pip install -e ".[dev]"
+    # The native leg skips where the engine is not built: a skipped gate
+    # is no gate, so the build is asserted before the run.
+    - name: The native engine is built
+      run: python -c "import sys, interscript.native as n; sys.exit(0 if n.available() else 'the native engine was not built')"
+    - name: The engine's dependencies are the engine's own versions
+      run: python tools/native_lock_check.py
     - name: Fetch the maps release (asset + sha256 sidecar, via the API)
       env:
         GH_TOKEN: ${{ github.token }}

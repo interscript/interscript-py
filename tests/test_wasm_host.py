@@ -13,6 +13,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import sys
+import threading
 import warnings
 from pathlib import Path
 
@@ -22,68 +26,21 @@ pytest.importorskip("wasmtime")
 
 import interscript
 import interscript.interscript as facade
+from interscript import native
+from interscript.errors import EngineError
+from tests.isc_fixtures import BROKEN, LANGUAGES, LIB, NEEDS_LIB, SIMPLE
+from interscript.loader import LoadedMap, MapLoader, bundle_sources, map_dependencies
+from interscript.native import NativeEngine
 from interscript.wasm import (
     EXPORTS,
     ISCRS_ERR_ENGINE,
     ISCRS_ERR_INVALID_ARGUMENT,
     ISCRS_OK,
     ISCRS_PARTIAL,
-    LoadedMap,
-    MapLoader,
     WasmEngine,
     WasmEngineError,
     WasmInvalidArgumentError,
-    map_dependencies,
 )
-from interscript.wasm.loader import bundle_sources
-
-# The fixtures of tests/wasm_capi.rs, in the ISC a host hands over.
-SIMPLE = 'system "T:capi:1" { stage main { parallel { sub "a" "b" } } }'
-LIB = """
-# A charset library: its aliases merge into the importer's scope.
-system "tlib-chars" {
-  aliases {
-    upper = any("AÉΣ")
-    digit = any("0123456789")
-  }
-}
-"""
-NEEDS_LIB = """
-system "T:libdep:1" {
-  dependency "tlib-chars"
-  stage main {
-    parallel {
-      sub { from upper to "U" }
-    }
-    sequence {
-      sub { from digit to "#" }
-    }
-  }
-  tests {
-    "aA 7" -> "aU #"
-    "a" -> "a"
-    "a" -> "WRONG"
-  }
-}
-"""
-LANGUAGES = """
-system "T:wf1-lang:1" {
-  languages kur tur
-  stage main {
-    parallel {
-      sub "k" "kk" when kur
-      sub "k" "tt" when tur
-      sub "k" "q"
-    }
-  }
-  stage second {
-    parallel {
-      sub "q" "Q"
-    }
-  }
-}
-"""
-BROKEN = 'system "T:broken:1" {'
 PROVENANCE = Path(interscript.__file__).resolve().parent / "wasm" / "PROVENANCE"
 
 
@@ -252,7 +209,7 @@ def test_bundle_load_is_per_map_tolerant():
         assert engine.last_load_report()["loaded"][0]["name"] == "b-simple"
         # Dependency-first within the bundle: the library is in it, so the
         # importer builds this time.
-        report = engine.load_bundle(WasmEngine.bundle_document({"b-libdep": libdep, "tlib-chars": LIB}))
+        report = engine.load_bundle({"b-libdep": libdep, "tlib-chars": LIB})
         assert report["ok"] is True
         assert report["loadedNames"] == ["b-libdep", "tlib-chars"]
         assert engine.transliterate("b-libdep", "aA 7") == "aU #"
@@ -295,27 +252,8 @@ def test_loaded_map_adapter(engine):
 
 
 # ----------------------------------------------------------------------
-# The loader
+# The loader (shared with the native engine: interscript.loader)
 # ----------------------------------------------------------------------
-
-@pytest.fixture
-def corpus(tmp_path: Path) -> Path:
-    """A corpus in the release layout: <root>/maps + <root>/libs. The
-    library ships both twins, as the corpus's libraries do — the wasm
-    engine loads the .isc (locate's order), the regex executor harvests
-    the .iml's def_alias lines."""
-    (tmp_path / "maps").mkdir()
-    (tmp_path / "libs").mkdir()
-    (tmp_path / "maps" / "m-dep.isc").write_text(NEEDS_LIB, encoding="utf-8")
-    (tmp_path / "libs" / "tlib-chars.isc").write_text(LIB, encoding="utf-8")
-    (tmp_path / "libs" / "tlib-chars.iml").write_text(
-        'aliases {\n  def_alias upper, any("AÉΣ")\n  def_alias digit, any("0123456789")\n}\n',
-        encoding="utf-8",
-    )
-    (tmp_path / "maps" / "m-legacy.imp").write_text('stage { parallel { sub "a" "b" } }', encoding="utf-8")
-    (tmp_path / "maps" / "m-cycle.isc").write_text('system "T:cyc:1" { dependency "m-cycle" stage main { parallel { sub "a" "b" } } }', encoding="utf-8")
-    return tmp_path
-
 
 def test_map_dependencies_scan():
     src = (
@@ -341,7 +279,7 @@ def test_loader_hands_invalid_bytes_to_the_engine(corpus):
         loader = MapLoader(engine, [corpus / "maps"])
         try:
             loaded = loader.load("m-stray")
-        except WasmEngineError as exc:
+        except EngineError as exc:
             assert "m-stray" in str(exc)  # a PARSE is the engine's verdict, not a decode error
         else:
             assert loaded.transliterate("aA 7") == "aU #"
@@ -370,9 +308,10 @@ def test_loader_errors(corpus):
         loader = MapLoader(engine, [corpus / "maps"])
         with pytest.raises(FileNotFoundError, match="'nope' not found in load paths"):
             loader.load("nope")
-        with pytest.raises(WasmEngineError, match=r'legacy \.imp map "m-legacy"'):
+        # The loader's own refusals, before any engine is reached.
+        with pytest.raises(EngineError, match=r'legacy \.imp map "m-legacy"'):
             loader.load("m-legacy")
-        with pytest.raises(WasmEngineError, match="dependency cycle: m-cycle -> m-cycle"):
+        with pytest.raises(EngineError, match="dependency cycle: m-cycle -> m-cycle"):
             loader.load("m-cycle")
         # A dependency that resolves to nothing names both ends.
         (corpus / "maps" / "m-missing.isc").write_text('system "T:m:1" { dependency "ghost" stage main { parallel { sub "a" "b" } } }', encoding="utf-8")
@@ -405,22 +344,34 @@ def test_loader_load_all(corpus):
 # The facade
 # ----------------------------------------------------------------------
 
-def test_facade_selects_the_engine(corpus, monkeypatch):
-    # The facade's module state is replaced, not mutated, so the rest of
-    # the suite keeps its load path (the env-configured corpus).
-    monkeypatch.setattr(facade, "_wasm_local", __import__("threading").local())
+def _isolated_facade(monkeypatch) -> None:
+    """Replace the facade's module state, so the rest of the suite keeps
+    its load path (the env-configured corpus) and the selection tests do
+    not depend on ``INTERSCRIPT_ENGINE``."""
+    monkeypatch.setattr(facade, "_local", threading.local())
     monkeypatch.setattr(facade, "_load_paths", [])
     monkeypatch.setattr(facade, "_cache", {})
     monkeypatch.setattr(facade, "_re_deprecation_warned", False)
+    monkeypatch.setattr(facade, "_DEFAULT_ENGINE", "native")
+
+
+def test_facade_selects_the_engine(corpus, monkeypatch):
+    _isolated_facade(monkeypatch)
     facade.add_load_path(corpus / "maps")
-    # The default is the wasm engine.
-    assert facade.default_engine() == "wasm"
-    wasm = facade.load_map("m-dep")
-    assert isinstance(wasm, LoadedMap)
-    assert wasm.transliterate("aA 7") == "aU #"
+    # The default is the native engine where it is built, else the wasm engine.
+    assert facade.default_engine() == "native"
+    default = facade.load_map("m-dep")
+    assert isinstance(default, LoadedMap)
+    assert isinstance(default.engine, NativeEngine if native.available() else WasmEngine)
+    assert default.transliterate("aA 7") == "aU #"
     assert facade.transliterate("m-dep", "aA 7") == "aU #"
-    # Explicit selection of either engine gives the same bytes.
+    # Explicit selection of every engine gives the same bytes.
+    wasm = facade.load_map("m-dep", engine="wasm")
+    assert isinstance(wasm.engine, WasmEngine)
     assert facade.load_map("m-dep", engine="wasm") is wasm
+    assert wasm.transliterate("aA 7") == "aU #"
+    if native.available():
+        assert facade.load_map("m-dep", engine="native") is default
     with pytest.warns(DeprecationWarning, match="regex executor"):
         legacy = facade.load_map("m-dep", engine="re")
     assert not isinstance(legacy, LoadedMap)
@@ -431,37 +382,74 @@ def test_facade_selects_the_engine(corpus, monkeypatch):
         warnings.simplefilter("error")
         facade.transliterate("m-dep", "aA 7", engine="re")
     with pytest.raises(ValueError, match="unknown engine"):
-        facade.load_map("m-dep", engine="native")
-    # unload_map evicts both caches; the wasm engine re-reads the file.
+        facade.load_map("m-dep", engine="native2")
+    # unload_map evicts both engines' caches; the file is re-read.
     facade.unload_map("m-dep")
     assert "m-dep" not in facade._wasm_loader()._cache
+    if native.available():
+        assert "m-dep" not in facade._native_loader()._cache
     assert facade.load_map("m-dep").transliterate("aA 7") == "aU #"
     # The facade's exports are untouched.
     assert set(interscript.__all__) == {
         "add_load_path", "map_exist", "map_list", "load_map", "transliterate",
         "Engine", "ExecutionError", "parse_file",
     }
-    assert json.loads(json.dumps(wasm.info))["name"] == "m-dep"
+    assert json.loads(json.dumps(default.info))["name"] == "m-dep"
+
+
+def test_facade_routes_to_wasm_where_native_is_not_built(corpus, monkeypatch):
+    """The default routes to the wasm engine where the native engine is
+    not built; an explicit request for it raises instead."""
+    _isolated_facade(monkeypatch)
+    monkeypatch.setattr(native, "_available", False)
+    facade.add_load_path(corpus / "maps")
+    assert native.available() is False
+    routed = facade.load_map("m-dep")
+    assert isinstance(routed.engine, WasmEngine)
+    assert routed.transliterate("aA 7") == "aU #"
+    assert facade.transliterate("m-dep", "aA 7") == "aU #"
+    with pytest.raises(ImportError, match="native engine"):
+        facade.load_map("m-dep", engine="native")
+
+
+def test_facade_without_the_extension(tmp_path, corpus):
+    """For real: a copy of the package without the compiled extension, in a
+    fresh interpreter — the default routes to the wasm engine."""
+    package = Path(interscript.__file__).resolve().parent
+    copy = tmp_path / "package"
+    shutil.copytree(package, copy / "interscript", ignore=shutil.ignore_patterns("*.so", "*.pyd", "__pycache__"))
+    assert not list(copy.rglob("*.so")), "the copy still carries the extension"
+    env = {k: v for k, v in os.environ.items() if k != "INTERSCRIPT_ENGINE"}
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import interscript.native as n, interscript.interscript as f; "
+            "m = f.load_map('m-dep'); "
+            "print(n.available(), f.default_engine(), type(m.engine).__name__, m.transliterate('aA 7'))",
+        ],
+        env={**env, "PYTHONPATH": str(copy), "INTERSCRIPT_MAPS_PATH": str(corpus / "maps")},
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split() == ["False", "native", "WasmEngine", "aU", "#"]
 
 
 def test_facade_default_engine_follows_the_env_var():
     """``INTERSCRIPT_ENGINE`` overrides the default process-wide; an
     unknown value fails at import, loudly."""
-    import subprocess
-    import sys
 
     env = {**os.environ, "INTERSCRIPT_MAPS_PATH": ""}
-    out = subprocess.run(
-        [sys.executable, "-c", "import interscript.interscript as f; print(f.default_engine())"],
-        env={**env, "INTERSCRIPT_ENGINE": "re"},
-        capture_output=True,
-        text=True,
-    )
-    assert out.stdout.strip() == "re", out.stderr
+    env.pop("INTERSCRIPT_ENGINE", None)
+    query = "import interscript.interscript as f; print(f.default_engine())"
+    for value, expected in ((None, "native"), ("wasm", "wasm")):
+        out = subprocess.run([sys.executable, "-c", query], env={**env, **({"INTERSCRIPT_ENGINE": value} if value else {})}, capture_output=True, text=True)
+        assert out.stdout.strip() == expected, out.stderr
     out = subprocess.run(
         [sys.executable, "-c", "import interscript"],
-        env={**env, "INTERSCRIPT_ENGINE": "native"},
+        env={**env, "INTERSCRIPT_ENGINE": "nativ"},
         capture_output=True,
         text=True,
     )
-    assert out.returncode != 0 and "INTERSCRIPT_ENGINE='native'" in out.stderr
+    assert out.returncode != 0 and "INTERSCRIPT_ENGINE='nativ'" in out.stderr

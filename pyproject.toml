@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.14,<2"]
+build-backend = "maturin"
 
 [project]
 name = "interscript"
@@ -12,22 +12,25 @@ authors = [
 description = "Interoperable script conversion systems — deterministic transliteration over .imp maps"
 readme = {file = "README.adoc", content-type = "text/plain"}
 requires-python = ">=3.10"
+license = "BSD-3-Clause"
+license-files = ["LICENSE.adoc"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
     "Intended Audience :: Education",
     "Topic :: Text Processing :: Linguistic",
 ]
-# wasmtime-py runs the wasm engine (interscript.wasm), the default
-# engine since interscript-py#59 — the interscript-rs module vendored
-# under the package. Verified at both ends of the range — 25.0.0 and
-# 51.0.0 — on the hermetic host suite and the rs golden capture; the
-# C-ABI host uses only the stable surface (Store/Module/Linker/
-# FuncType/Caller/Memory). Wheels cover every platform of the CI matrix
-# (manylinux x86_64/aarch64, musllinux, macOS, Windows; py3, >=3.9).
+# wasmtime-py runs the wasm engine (interscript.wasm) — the interscript-rs
+# module vendored under the package, and the engine behind `load_map` wherever
+# the native extension (interscript._native, built from this package) is not
+# loaded: the package's sources deployed without it, or `engine="wasm"`.
+# Verified at both ends of the range — 25.0.0 and 51.0.0 — on the hermetic
+# host suite and the rs golden capture; the C-ABI host uses only the stable
+# surface (Store/Module/Linker/FuncType/Caller/Memory). Wheels cover every
+# platform of the release matrix (manylinux x86_64/aarch64, musllinux, macOS,
+# Windows; one abi3 wheel per platform, CPython >=3.10).
 dependencies = ["wasmtime>=25,<52"]
 
 [project.urls]
@@ -41,10 +44,14 @@ ml = ["numpy>=1.26", "pyyaml>=6.0", "onnxruntime>=1.17"]
 wasm = ["wasmtime>=25,<52"]
 dev = ["pytest>=7", "onnx>=1.16", "pyyaml>=6.0", "onnxruntime>=1.17"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
-
-# The vendored engine module and its provenance record ship in the
-# wheel AND the sdist (package data of interscript.wasm).
-[tool.setuptools.package-data]
-"interscript.wasm" = ["engine_capi.wasm", "PROVENANCE"]
+[tool.maturin]
+# A mixed Python/Rust package: the Python package is `src/interscript`; the
+# native engine is the crate the repository's Cargo.toml declares — a PyO3
+# binding over the `interscript` crate, sources under ext/interscript_native
+# with a PROVENANCE.md. It builds into `interscript._native` against the
+# stable ABI (abi3-py310, in Cargo.toml), so one wheel per platform serves
+# every CPython >= 3.10. A source install compiles it and needs cargo.
+# Everything under python-source ships in the wheel and the sdist — the
+# vendored wasm module and its PROVENANCE record included.
+module-name = "interscript._native"
+python-source = "src"
