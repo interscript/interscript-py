@@ -8,11 +8,11 @@ not vendored — it is the `interscript` crate from crates.io, a cargo
 dependency required in the repository's `Cargo.toml` and locked in the
 repository's `Cargo.lock`.
 
-It is the SAME engine the `iscrs` CLI and the npm `@interscript/engine-wasm`
-package run, and the same engine line as the vendored `engine_capi.wasm`
-(crate 0.4.2) — both legs are byte-identical on the whole rs golden capture
-(`tests_parity/`). There is no second engine and no Python transliteration
-logic behind it.
+It is the SAME engine the `iscrs` CLI, the npm `@interscript/engine-wasm`
+package and the vendored `engine_capi.wasm` run — the wasm module is built
+from this same crate version and commit — and both are byte-identical on
+the whole rs golden capture (`tests_parity/`). There is no second engine
+and no Python transliteration logic behind it.
 
 | | |
 | --- | --- |
