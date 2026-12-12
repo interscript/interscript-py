@@ -4,27 +4,27 @@ Rebuild ONLY from the commit below, with the one build path of
 interscript-rs, and re-verify every field before replacing the module:
 
     git clone https://github.com/interscript/interscript-rs
-    cd interscript-rs && git checkout b6811e6042196aa26106f30eb59377952b8dda27
-    tools/wasm/build.sh out            # rustc 1.98.0, wasm-opt 117
+    cd interscript-rs && git checkout 6b346e527e7c147cbfce4ec43c7a9a9b29d8c48f
+    tools/wasm/build.sh out            # rustc 1.94.0, wasm-opt 117
     cp out/capi/engine_capi.wasm <this directory>
-    python -m pytest tests/test_wasm_host.py -k provenance
+    python -m pytest tests/test_wasm_provenance.py
 
-The sha256 is asserted by ``tests/test_wasm_host.py`` and by the
-``wasm-parity`` CI job; the parity record below is what the module did
+The sha256 is asserted by ``tests/test_wasm_provenance.py`` and by the
+engine-parity CI job; the parity record below is what the module did
 on the rs golden capture over the maps release named.
 """
 
 # The module
 repo: https://github.com/interscript/interscript-rs
-commit: b6811e6042196aa26106f30eb59377952b8dda27
-crate: interscript 0.4.2
+commit: 6b346e527e7c147cbfce4ec43c7a9a9b29d8c48f
+crate: interscript 0.4.3
 artifact: capi/engine_capi.wasm
 build: tools/wasm/build.sh (cargo build --release --target wasm32-unknown-unknown --lib --no-default-features --features capi; wasm-opt -Oz)
-rustc: 1.98.0 (88d9e12ae 2026-08-18)
+rustc: 1.94.0 (4a4ef493e 2026-03-02)
 wasm-opt: binaryen version 117
-built: 2026-12-03
-size: 2535491
-sha256: 067dfb7db5ec31473ed1300cfe94481976966fa6425924f2b91a9748c13a2667
+built: 2026-12-12
+size: 2607683
+sha256: 38e5eeae35ee5ba084fef2e192d23e879c1c6dc20a75b7fb9c412c6fde0de405
 
 # The import object the host must satisfy (all wasm-bindgen runtime,
 # reached from the C exports: getRandomValues only, once per engine)
@@ -42,5 +42,5 @@ exports: 17 (iscrs_*)
 wasmtime: 51.0.0 (also verified: 25.0.0)
 maps: interscript-maps-isc-3.3.2.tar.gz (sha256 0e932164710ca990870f0101b1ab060a9dd790fa19127dd506d3bf984af3ad1b)
 golden: isc-wf0.jsonl (16322 rows, 453 maps)
-golden_deltas: 0 (wasm vs golden, full capture, 2026-12-03; the 200-row subset also 0)
-re_vs_wasm_deltas: 0 (full capture, PARITY_STRICT_RE=1, 2026-12-03)
+golden_deltas: 0 (wasm vs golden, full capture, 2026-12-12; the 200-row subset also 0)
+re_vs_wasm_deltas: 0 (full capture, PARITY_STRICT_RE=1, 2026-12-12)

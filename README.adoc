@@ -195,13 +195,14 @@ every pull request, the whole capture nightly and on dispatch
 |0
 |===
 
-Recorded 2026-12-03 through wasmtime-py 51.0.0 and 2026-12-05 through the
-native engine (crate 0.4.3), over the release asset (sha256
-`0e932164…ad1b`): the whole capture on every leg, and the recorded
-subset on every pull request since. The regex-executor leg was the gate
-for deprecating it (zero deltas, the strict dispatch); every corpus map's
-own embedded tests are reported through the native and the wasm engine by
-the same nightly run.
+Recorded over the release asset (sha256 `0e932164…ad1b`): first on
+2026-12-03 through wasmtime-py 51.0.0 (the wasm engine, crate 0.4.2) and
+on 2026-12-05 through the native engine, then again on 2026-12-12 with
+both engines on crate 0.4.3 — the whole capture on every leg, and the
+recorded subset on every pull request since. The regex-executor leg was
+the gate for deprecating it (zero deltas, the strict dispatch); every
+corpus map's own embedded tests are reported through the native and the
+wasm engine by the same nightly run.
 
 == Measured coverage
 

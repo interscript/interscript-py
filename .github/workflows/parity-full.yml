@@ -38,7 +38,7 @@ permissions:
 env:
   MAPS_RELEASE: v3.3.2
   MAPS_ASSET: interscript-maps-isc-3.3.2.tar.gz
-  RS_COMMIT: b6811e6042196aa26106f30eb59377952b8dda27
+  RS_COMMIT: 6b346e527e7c147cbfce4ec43c7a9a9b29d8c48f
 
 jobs:
   full:
