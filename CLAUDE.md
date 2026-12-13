@@ -13,7 +13,13 @@ direction: `interscript-models` README.
   anything is published. The publisher is
   currently registered against the archived `secryst/secryst-py` and
   must be re-registered by the owner to this repo before any release
-  can exchange credentials (the 0.2.1 blocker).
+  can exchange credentials — the reason the v0.3.0 tag run built and
+  passed everything and still failed at publish (`invalid-publisher`);
+  PyPI shows 0.1.0. Until then v0.3.0 is distributed through its GitHub
+  release (the tag run's wheels + sdist + `SHA256SUMS`, owner-approved
+  notes); once the publish goes through, a dispatch of `release.yml` on
+  the tag publishes and adds the SBOM to that same release. A dispatch
+  on a branch is a rehearsal that publishes nothing.
 - Maps that need vocalized input dispatch to a crystal through the
   optional phonological layer (`secryst` stdlib function); an engine
   without it cannot execute maps that declare a vocalization step.
