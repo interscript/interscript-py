@@ -17,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import warnings
 from pathlib import Path
 
 import pytest
@@ -350,8 +349,6 @@ def _isolated_facade(monkeypatch) -> None:
     not depend on ``INTERSCRIPT_ENGINE``."""
     monkeypatch.setattr(facade, "_local", threading.local())
     monkeypatch.setattr(facade, "_load_paths", [])
-    monkeypatch.setattr(facade, "_cache", {})
-    monkeypatch.setattr(facade, "_re_deprecation_warned", False)
     monkeypatch.setattr(facade, "_DEFAULT_ENGINE", "native")
 
 
@@ -372,27 +369,26 @@ def test_facade_selects_the_engine(corpus, monkeypatch):
     assert wasm.transliterate("aA 7") == "aU #"
     if native.available():
         assert facade.load_map("m-dep", engine="native") is default
-    with pytest.warns(DeprecationWarning, match="regex executor"):
-        legacy = facade.load_map("m-dep", engine="re")
-    assert not isinstance(legacy, LoadedMap)
-    assert legacy.transliterate("aA 7") == "aU #"
-    assert facade.load_map("m-dep", on_unsupported="skip", engine="re").transliterate("aA 7") == "aU #"
-    # Announced once per process.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        facade.transliterate("m-dep", "aA 7", engine="re")
+    # The removed regex executor names its removal; the other knob it had
+    # is accepted and inert.
+    with pytest.raises(ValueError, match=r"regex executor \(engine='re'\) was removed"):
+        facade.load_map("m-dep", engine="re")
+    assert facade.load_map("m-dep", on_unsupported="skip").transliterate("aA 7") == "aU #"
     with pytest.raises(ValueError, match="unknown engine"):
         facade.load_map("m-dep", engine="native2")
+    # The compatibility name is the error every engine raises.
+    assert interscript.ExecutionError is EngineError
     # unload_map evicts both engines' caches; the file is re-read.
     facade.unload_map("m-dep")
     assert "m-dep" not in facade._wasm_loader()._cache
     if native.available():
         assert "m-dep" not in facade._native_loader()._cache
     assert facade.load_map("m-dep").transliterate("aA 7") == "aU #"
-    # The facade's exports are untouched.
+    # The facade's exports: the removed executor's names went with it,
+    # `ExecutionError` stayed as the alias.
     assert set(interscript.__all__) == {
         "add_load_path", "map_exist", "map_list", "load_map", "transliterate",
-        "Engine", "ExecutionError", "parse_file",
+        "ExecutionError",
     }
     assert json.loads(json.dumps(default.info))["name"] == "m-dep"
 

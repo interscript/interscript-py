@@ -2,8 +2,8 @@
 
 Replays rows of interscript-rs ``tests/golden/isc-wf0.jsonl`` (the
 cross-runtime contract, 16 322 rows over 453 maps, captured once by
-``iscrs capture``) over the maps release through every engine, all
-behind the facade, over the SAME sources:
+``iscrs capture``) over the maps release through both engines, behind
+the facade, over the SAME sources:
 
   1. native === golden, byte for byte, on every row — THE GATE for the
      default engine: it is the rs engine linked into the package, so the
@@ -11,23 +11,21 @@ behind the facade, over the SAME sources:
      maps-drift defect (never a map's).
   2. wasm === golden, byte for byte — the same gate for the fallback
      engine (a delta is a build, host or maps-drift defect).
-  3. re === wasm, byte for byte — THE RECORD the deprecation of the
-     regex executor gates on (issue acceptance: "parity byte-exact on
-     the full golden pre-deprecation"). In the default mode this leg
-     measures and reports; with ``PARITY_STRICT_RE=1`` it asserts zero
-     deltas, which is the gate for removing the regex executor.
-
-An error is a value: a row where one engine raises and the other does
-not is a delta; both raising is agreement.
+  3. every loaded map's own embedded tests through each engine (FULL
+     runs) — the coverage number the README states, measured and gated
+     at zero failures.
 
 Default run: the recorded subset — the first 20 rows of each of the 10
 parity maps (the rs harness's row set). ``PARITY_FULL=1`` replays the
 whole capture (every map; the wasm instance then holds the whole corpus,
 ~380 MiB of linear memory) — the nightly/dispatch run
 (``.github/workflows/parity-full.yml``). Skips when the maps release or
-the capture is absent. The native leg skips where the engine is not
-built; the workflows assert that it is, so the gate cannot be skipped
-there.
+the capture is absent.
+
+History: the in-package regex executor this package once carried ran the
+same capture leg for leg against the wasm engine — zero deltas over the
+whole capture, the strict dispatch — before it was removed; the record
+is in ``src/interscript/wasm/PROVENANCE``.
 """
 
 from __future__ import annotations
@@ -40,14 +38,10 @@ import pytest
 
 from tests_parity import helpers as H
 
-pytestmark = [
-    pytest.mark.skipif(
-        not (H.sources_available() and H.golden_rows()),
-        reason="maps release / rs golden capture not present",
-    ),
-    # The regex executor leg selects the deprecated engine explicitly.
-    pytest.mark.filterwarnings("ignore:the regex executor:DeprecationWarning"),
-]
+pytestmark = pytest.mark.skipif(
+    not (H.sources_available() and H.golden_rows()),
+    reason="maps release / rs golden capture not present",
+)
 
 
 def _rows() -> list[H.GoldenRow]:
@@ -71,7 +65,7 @@ def _write(name: str, deltas: list[H.Delta]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         for d in deltas:
             record = {"map": d.map, "src": d.src, "golden": d.golden}
-            record.update({leg: o.__dict__ for leg, o in d.got.items()})
+            record.update(d.got)
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
@@ -90,7 +84,7 @@ def _replay(kind: str, rows: list[H.GoldenRow]) -> list[H.Delta]:
     deltas: list[H.Delta] = []
     for row in rows:
         got = H.engine_outcome(kind, row.map, row.src)
-        if not got.ok or got.out != row.out:
+        if got != row.out:
             deltas.append(H.Delta(row.map, row.src, row.out, {kind: got}))
     return deltas
 
@@ -101,13 +95,11 @@ def wasm_loaded() -> list[str]:
     (dependency-first); returns the loaded names."""
     H.use_load_path()
     started = time.time()
-    names: list[str] = []
     for name in H.maps_of(_rows()):
         try:
             H.facade.load_map(name, engine="wasm")
         except Exception:  # noqa: BLE001 - recorded per row below
             pass
-        names.append(name)
     loader = H.facade._wasm_loader()
     loaded = loader.loaded()
     print(
@@ -175,38 +167,13 @@ def test_wasm_engine_replays_the_rs_golden(wasm_loaded) -> None:
         assert len(rows) == 16322, "expected the full capture"
 
 
-def test_re_executor_matches_the_wasm_engine(wasm_loaded) -> None:
-    """Record: the regex executor against the wasm engine on the same
-    rows; strict under ``PARITY_STRICT_RE=1`` (the removal gate)."""
-    rows = _rows()
-    H.use_load_path()
-    started = time.time()
-    deltas: list[H.Delta] = []
-    for row in rows:
-        re_got = H.re_outcome(row.map, row.src)
-        wasm_got = H.wasm_outcome(row.map, row.src)
-        if re_got.ok != wasm_got.ok or (re_got.ok and wasm_got.ok and re_got.out != wasm_got.out):
-            deltas.append(H.Delta(row.map, row.src, row.out, {"re": re_got, "wasm": wasm_got}))
-    _banner("re vs wasm", rows, deltas, started, len(wasm_loaded))
-    _write(f"re-vs-wasm-{'full' if H.FULL else 'subset'}.jsonl", deltas)
-    assert len(rows) > 0
-    if H.STRICT_RE:
-        assert deltas == [], (
-            f"the regex executor disagrees with the wasm engine on {len(deltas)} row(s); "
-            f"first deltas:\n" + "\n".join(H.describe(d) for d in deltas[:10])
-        )
-    else:
-        # The measurement is the record; what must hold is that the leg
-        # ran to the end over real rows on a real engine.
-        assert len(wasm_loaded) > 0
-
-
 @pytest.mark.skipif(not H.FULL, reason="the whole-corpus leg: PARITY_FULL=1 (nightly/dispatch)")
 @pytest.mark.parametrize("kind", ["wasm", "native"])
 def test_embedded_tests_through_each_engine(kind, wasm_loaded, native_loaded) -> None:
     """Every loaded map's own embedded tests through an engine
-    (``run_map_tests``) — the coverage number the README states,
-    measured, not claimed. Reported, not gated."""
+    (``run_map_tests``) — the coverage number the README states.
+    Reported and gated: a failed embedded test is a defect, not a
+    measurement."""
     if kind == "native" and not H.native_available():
         pytest.skip("the native engine is not built")
     loaded = native_loaded if kind == "native" else wasm_loaded
@@ -227,3 +194,7 @@ def test_embedded_tests_through_each_engine(kind, wasm_loaded, native_loaded) ->
         f"{passed} passed, {failed} failed; maps with failures: {failing}"
     )
     assert maps > 400
+    assert failed == 0, (
+        f"{len(failing)} map(s) fail their own embedded tests through the {kind} engine; "
+        f"first: {failing[:5]}"
+    )

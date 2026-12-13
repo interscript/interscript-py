@@ -6,8 +6,9 @@ direction: `interscript-models` README.
 
 ## Facts that bite
 
-- The engine parses `.imp`/`.isc` directly — no precompiled map
-  modules, no monorepo bootstrap in the runtime path.
+- The engines parse `.isc`/`.iml` sources directly — no precompiled map
+  modules, no monorepo bootstrap in the runtime path; a legacy `.imp`
+  map does not load.
 - Release = push `v*` tag → PyPI trusted publishing: one abi3 wheel per
   platform plus the sdist, each wheel smoked on its platform before
   anything is published. The publisher is
@@ -46,12 +47,17 @@ direction: `interscript-models` README.
   per-build hash. The load-path loader, `src/interscript/loader.py`, is
   shared by both engines.
 - The regex executor (`engine.py`, `isc.py`, `parser.py`, `expr.py`) is
-  DEPRECATED: an explicit opt-in (`engine="re"` / `INTERSCRIPT_ENGINE=re`)
-  that warns, kept because it was byte-identical on the whole golden
-  capture. Removing it (`Engine`, `ExecutionError`, `parse_file` are
-  public names; `equivalence.check` is built on it) is an owner
-  decision gated on a green `parity-full.yml` dispatch with
-  `strict_re=true`.
+  REMOVED — the owner's decision, taken after the removal gate held: a
+  green `parity-full.yml` dispatch with `strict_re=true` on `main` (run
+  49049194962, zero deltas on every leg of the whole capture). The
+  surface now: `engine="re"` raises naming the removal;
+  `on_unsupported` is accepted on `load_map` and inert;
+  `ExecutionError` is an alias of `interscript.errors.EngineError`;
+  `Engine`/`parse_file` went with the executor;
+  `equivalence.check` runs both systems on one engine;
+  `map_exist`/`map_list` follow the loader (`.isc`, then `.iml`,
+  libraries included). The parity-full workflow has no `strict_re`
+  input anymore; the nightly gates the embedded tests at zero failures.
 
 ## Laws
 

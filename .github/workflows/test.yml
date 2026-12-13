@@ -61,10 +61,9 @@ jobs:
   # interscript-py#59 — the engines against the rs golden capture, per
   # pull request: the recorded SUBSET (first 20 rows of each of the 10
   # parity maps — 200 rows) over the maps release — the native engine
-  # === golden, the wasm engine === golden, and the regex executor ===
-  # wasm, byte for byte. The whole capture (16 322 rows, every map, ~380
-  # MiB of linear memory, ~25 min) replays nightly and on dispatch:
-  # .github/workflows/parity-full.yml.
+  # === golden and the wasm engine === golden, byte for byte. The whole
+  # capture (16 322 rows, every map, ~380 MiB of linear memory) replays
+  # nightly and on dispatch: .github/workflows/parity-full.yml.
   engine-parity:
     # The job name carries the release literally: the `env` context is
     # not available in a job's `name:` (GitHub rejects the workflow

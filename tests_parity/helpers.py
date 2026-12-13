@@ -7,14 +7,18 @@ interscript-rs golden capture:
     ``INTERSCRIPT_MAPS_PATH`` (its ``../libs`` sibling comes along);
   * the golden capture — interscript-rs ``tests/golden/isc-wf0.jsonl``,
     located by ``INTERSCRIPT_GOLDEN`` or a sibling checkout;
-  * the engines, all through the facade — ``re`` (``interscript.engine``,
-    the deprecated regex executor), ``wasm`` (``interscript.wasm``) and
-    ``native`` (``interscript.native``, where it is built).
+  * the engines, both through the facade — ``native``
+    (``interscript.native``, where it is built) and ``wasm``
+    (``interscript.wasm``).
 
-An *outcome* is what an engine did with a row: the bytes, or the error
-class it raised. The wasm and native legs normalize an engine error the
-way the rs harness does (``\\0error:<message>``) so the golden's error
-rows compare like outputs.
+An *outcome* is what an engine did with a row: the bytes, or — as the rs
+harness writes them — ``\\0error:<message>`` for an engine error, so an
+error row compares like an output.
+
+(History: this suite also ran the in-package regex executor against the
+wasm engine, leg for leg, and its zero-delta record on the whole capture
+was the gate for deprecating and then removing that executor — the
+record is in ``src/interscript/wasm/PROVENANCE``.)
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from pathlib import Path
 
 import interscript
 import interscript.interscript as facade
+from interscript.errors import EngineError
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
@@ -46,7 +51,6 @@ _GOLDEN_CANDIDATES = (
 GOLDEN_WF0 = next((Path(p) for p in _GOLDEN_CANDIDATES if p and Path(p).is_file()), Path(_GOLDEN_CANDIDATES[1]))
 
 FULL = os.environ.get("PARITY_FULL") == "1"
-STRICT_RE = os.environ.get("PARITY_STRICT_RE") == "1"
 
 #: The 10 maps the rs wasm parity harness runs (interscript-rs
 #: ``tools/wasm-parity/parity.mjs``), chosen for script and dependency
@@ -132,42 +136,22 @@ def native_available() -> bool:
 # The engines, behind the one facade
 # ----------------------------------------------------------------------
 
-@dataclass(frozen=True)
-class Outcome:
-    ok: bool
-    out: str = ""
-    error: str = ""
-
-
-def outcome(run) -> Outcome:
-    try:
-        return Outcome(True, run())
-    except Exception as e:  # noqa: BLE001 - an error IS the value here
-        return Outcome(False, error=f"{type(e).__name__}: {e}")
-
-
-def re_outcome(map_name: str, src: str) -> Outcome:
-    """The regex executor through the facade, default settings."""
-    return outcome(lambda: facade.load_map(map_name, engine="re").transliterate(src))
-
-
-def engine_outcome(kind: str, map_name: str, src: str) -> Outcome:
+def engine_outcome(kind: str, map_name: str, src: str) -> str:
     """A compiled engine — ``wasm`` or ``native`` — through the facade,
     selected explicitly so that nothing routes; an engine error is the
-    ``\\0error:<message>`` value of the rs harness."""
-    def run() -> str:
-        try:
-            return facade.load_map(map_name, engine=kind).transliterate(src)
-        except Exception as e:  # noqa: BLE001
-            return f"\0error:{getattr(e, 'message', None) or e}"
-    return outcome(run)
+    ``\\0error:<message>`` value of the rs harness (the capture carries
+    no error rows, so any error IS a delta)."""
+    try:
+        return facade.load_map(map_name, engine=kind).transliterate(src)
+    except EngineError as e:
+        return f"\0error:{e.message}"
 
 
-def wasm_outcome(map_name: str, src: str) -> Outcome:
+def wasm_outcome(map_name: str, src: str) -> str:
     return engine_outcome("wasm", map_name, src)
 
 
-def native_outcome(map_name: str, src: str) -> Outcome:
+def native_outcome(map_name: str, src: str) -> str:
     return engine_outcome("native", map_name, src)
 
 
@@ -185,14 +169,11 @@ class Delta:
     src: str
     golden: str
     #: leg -> what that engine produced for the row
-    got: dict[str, Outcome]
+    got: dict[str, str]
 
 
 def describe(d: Delta) -> str:
-    def show(o: Outcome) -> str:
-        return json.dumps(o.out, ensure_ascii=False) if o.ok else f"throws {o.error}"
-
-    legs = "".join(f"  {leg}={show(o)}" for leg, o in d.got.items())
+    legs = "".join(f"  {leg}={json.dumps(o, ensure_ascii=False)}" for leg, o in d.got.items())
     return (
         f"{d.map}: {json.dumps(d.src, ensure_ascii=False)}{legs}"
         f"  golden={json.dumps(d.golden, ensure_ascii=False)}"
