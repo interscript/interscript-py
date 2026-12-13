@@ -12,8 +12,9 @@ the one every other runtime runs — compiled into the package as a native
 extension, with the same engine embedded through wasmtime as its fallback:
 the map corpus is parsed inside the engine, byte for byte the way `iscrs`
 parses it, with no pre-compiled map modules and no monorepo bootstrap.
-Point it at the map corpus and go. The former in-package regex executor is
-deprecated (below) and remains available as an explicit opt-in.
+Point it at the map corpus and go. The former in-package regex executor
+was removed after a byte-exact parity record on the whole rs golden
+capture (see "The regex executor (removed)" below).
 
 Interscript turns transliteration standards from paper tables into
 executable, verifiable software: authority schemes encoded once in the
@@ -63,17 +64,22 @@ interscript.transliterate("un-bul-Cyrl-Latn-1977", "нос Бяга БЯГА")
 
 == API
 
-- `add_load_path(path)` — register a directory containing `.imp`/`.isc` map files
-- `map_exist(name)` — check whether a map is available
-- `map_list()` — list all discoverable map names
-- `load_map(name, engine=None)` — load and cache a map; returns a
-`LoadedMap` under the native and the wasm engines, a deprecated `Engine`
-under `engine="re"`
+- `add_load_path(path)` — register a directory containing `.isc`/`.iml` map and
+library files
+- `map_exist(name)` — check whether a map source resolves on the load path
+- `map_list()` — list every name that resolves on it (libraries included)
+- `load_map(name, engine=None)` — load a map and its dependency closure;
+returns a `LoadedMap` under either engine; `on_unsupported` is accepted
+for call compatibility with the removed regex executor and has no effect
 - `transliterate(name, text, language=None, engine=None)` — apply a map to
 text; `language:` selects one of the map's declared `languages`,
 activating the matching `when`-guarded rules (inert without a declared
 selection); `engine:` picks the engine for the call (`"native"`, the
-default, `"wasm"`, or the deprecated `"re"`)
+default, or `"wasm"`); `engine="re"`, the removed regex executor, raises
+naming the removal
+- `ExecutionError` — the name the removed executor's error class had,
+kept as an alias of `interscript.errors.EngineError`; `interscript.Engine`
+and `interscript.parse_file` went with the executor
 
 == The native engine (the default)
 
@@ -166,23 +172,38 @@ the native engine is not built — and stays selectable per call
 share: it resolves a map and its dependency closure over the load path
 (`.isc`, then `.iml`; earlier directories shadow later ones).
 
-== The regex executor (deprecated)
+== The regex executor (removed)
 
-The in-package regex executor (`engine.py` over the `isc.py`/`parser.py`
-parsers and the `expr.py` expression layer) is *deprecated*: select it
-explicitly with `engine="re"` (or `INTERSCRIPT_ENGINE=re` for a whole
-process) — doing so emits a `DeprecationWarning`. It is byte-identical
-to the wasm engine on the whole rs golden capture (the record below) and
-is kept only so that callers pinned to its object shape (`Engine.tree`,
-`on_unsupported="skip"`, `skipped_unsupported`) can move; it is scheduled
-for removal. `on_unsupported` is its knob alone — the native and wasm
-engines have no skip mode, an unsupported construct is a load error there.
+The package's first engine was an in-package regex executor (`engine.py`
+over the `isc.py`/`parser.py` parsers and the `expr.py` expression
+layer). It was deprecated when the engines became the rs engine, kept as
+an explicit opt-in (`engine="re"`), and is now removed — after its
+zero-delta record on the whole rs golden capture was re-proven by the
+strict dispatch, the removal gate. What callers see:
+
+- `engine="re"` (and `INTERSCRIPT_ENGINE=re`) raises a `ValueError`
+naming the removal. `on_unsupported` is still accepted on `load_map` and
+has no effect — the engines have no skip mode, an unsupported construct
+is a load error.
+- `interscript.ExecutionError` remains, an alias of
+`interscript.errors.EngineError` — `except ValueError` keeps working for
+callers of either engine.
+- `interscript.Engine` and `interscript.parse_file` went with the
+executor: its class was built on the executor's parse tree, so no honest
+alias exists.
+- `.imp` maps no longer load — the engines take `.isc`/`.iml` sources,
+and `map_exist`/`map_list` follow the loader, so `map_list()` now
+includes the library-resident names the old `.imp`/`.isc`-only listing
+hid.
+- `interscript.equivalence.check` still compares two systems, now on one
+engine — two names on the same engine; any engine with the loader's
+surface may be passed.
 
 === Parity record (maps release v3.3.2)
 
 `tests_parity/` replays the interscript-rs golden capture
-(`tests/golden/isc-wf0.jsonl`, 16 322 rows over 453 maps) through every
-engine over the same maps release — the recorded subset (200 rows) on
+(`tests/golden/isc-wf0.jsonl`, 16 322 rows over 453 maps) through both
+engines over the same maps release — the recorded subset (200 rows) on
 every pull request, the whole capture nightly and on dispatch
 (`.github/workflows/parity-full.yml`):
 
@@ -196,59 +217,32 @@ every pull request, the whole capture nightly and on dispatch
 |wasm engine vs the rs golden bytes
 |16 322 / 453 maps (461 loaded)
 |0
-
-|regex executor vs wasm engine
-|16 322 / 453 maps
-|0
 |===
 
 Recorded over the release asset (sha256 `0e932164…ad1b`): first on
 2026-12-03 through wasmtime-py 51.0.0 (the wasm engine, crate 0.4.2) and
 on 2026-12-05 through the native engine, then again on 2026-12-12 with
 both engines on crate 0.4.3 — the whole capture on every leg, and the
-recorded subset on every pull request since. The regex-executor leg was
-the gate for deprecating it (zero deltas, the strict dispatch); every
-corpus map's own embedded tests are reported through the native and the
-wasm engine by the same nightly run.
+recorded subset on every pull request since. The removed executor's own
+leg — regex executor vs wasm engine, 16 322 rows, 0 deltas — was the
+gate for removing it, re-proven by a strict dispatch on `main` before
+the removal landed. Every corpus map's own embedded tests are gated at
+zero failures through the native and the wasm engine by the same nightly
+run.
 
 == Measured coverage
 
 Both engines are the rs engine, and the capture above is the corpus's
 own embedded-test input set: through each of them, 453 maps, 16 322
-embedded tests passed, 0 failed (the nightly `parity-full.yml` reports
-it; 16 322 / 16 322 golden rows byte-identical through both). The table
-below is the *regex executor's* record from before the deprecation
-(2026-08-20), kept for its history; it converged on the same
-16 322 / 16 322 before the wasm engine became the default:
-
-|===
-|map |embedded tests |gap
-
-|un-bul-Cyrl-Latn-1977
-|98/98
-|none
-
-|un-ell-Grek-Latn-1987-ts
-|206/242
-|posix letter-class guards
-
-|bgnpcgn-prs-Arab-Latn-2007
-|loads, runs
-|proper-noun capitalization
-|===
+embedded tests passed, 0 failed (the nightly `parity-full.yml` gates it
+at zero; 16 322 / 16 322 golden rows byte-identical through both). The
+removed regex executor's own coverage table lived here; it converged on
+the same 16 322 / 16 322 before the engines replaced it.
 
 == Architecture
 
-- `parser.py` — `.imp` DSL parser: metadata (incl. `|` block scalars), tests,
-  dependency declarations, stages, parallel groups, sub expressions
-- `isc.py` — `.isc` parser: the WF-1 constructs (aliases, rulesets,
-  `use`/`override`, `languages`/`when`), rendered into the engine's tree
-- `expr.py` — expression layer: `any("…")` char classes, `any("a".."z")`
-  ranges, `any(["x","y"])` alternations, `maybe("…")`, `space`, `boundary`,
-  `line_start`/`line_end`, `+` concatenation, `before:`/`after:` context guards
-- `engine.py` — executor: parallel subs (longest-match-wins + word-aware
-  casing), `subst` regex, `run` (dependency-aliased dotted targets),
-  compose/decompose, downcase/upcase/titlecase
+- `equivalence.py` — A3 equivalence check: two systems probed on one
+  engine (two names on the same engine)
 - `native/` — the native engine: `host.py` (`NativeEngine`, the host over
   the `interscript._native` extension)
 - `loader.py` — the load-path loader both engines share: dependency-first

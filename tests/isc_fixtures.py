@@ -56,8 +56,8 @@ BROKEN = 'system "T:broken:1" {'
 def write_corpus(root: Path) -> Path:
     """A corpus in the release layout under ``root``: ``<root>/maps`` +
     ``<root>/libs``. The library ships both twins, as the corpus's
-    libraries do — the engines load the .isc (locate's order), the regex
-    executor harvests the .iml's def_alias lines."""
+    libraries do — the engines load the .isc (locate's order), and the
+    .iml twin exists so `map_list`/`list_sources` see both spellings."""
     (root / "maps").mkdir()
     (root / "libs").mkdir()
     (root / "maps" / "m-dep.isc").write_text(NEEDS_LIB, encoding="utf-8")
