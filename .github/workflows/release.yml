@@ -245,10 +245,12 @@ jobs:
           python tools/wheel_smoke.py maps/maps'
 
   # The arches no GitHub-hosted runner has: the same smoke under QEMU, in
-  # a plain Python container of the right platform, dependencies included
-  # (wasmtime resolves everywhere through its pure-Python wheel; its
-  # import refuses the non-x86_64/aarch64 arches, and the smoke exercises
-  # the native engine — the one the wheel carries, and the default).
+  # a plain Python container of the right platform. `--no-deps` keeps the
+  # smoke hermetic: dependency resolution is exercised by the native-runner
+  # smokes above (wasmtime resolves everywhere through its pure-Python
+  # wheel), and the emulated i386 glibc container cannot resolve DNS on
+  # the runner. What is smoked is the native engine — the one the wheel
+  # carries, and the default.
   smoke-cross:
     name: Wheel smoke (${{ matrix.label }}, qemu)
     needs: [linux, musllinux]
@@ -279,7 +281,7 @@ jobs:
     - name: Smoke inside ${{ matrix.image }} (${{ matrix.platform }})
       run: |
         docker run --rm --platform ${{ matrix.platform }} -v "$PWD:/work" -w /work ${{ matrix.image }} sh -c '
-          pip install dist/*.whl &&
+          pip install --no-deps dist/*.whl &&
           python tools/wheel_smoke.py maps/maps'
 
   release:
