@@ -32,7 +32,10 @@ jobs:
   # One wheel per target: maturin-action compiles — inside the manylinux
   # or musllinux image where the tag needs it, on the runner otherwise —
   # and names each wheel with the oldest platform tag it is compatible
-  # with.
+  # with. i686 builds in the rust-cross image rather than the pypa
+  # manylinux2014_i686 one: the libatomic install maturin-action runs for
+  # i686 goes through apt there, not through that image's dead CentOS-7
+  # yum repos.
   linux:
     name: Wheel (manylinux-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
@@ -40,12 +43,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, arch: x86_64, target: x86_64 }
-          - { os: ubuntu-24.04-arm, arch: aarch64, target: aarch64 }
-          - { os: ubuntu-latest, arch: i686, target: x86 }
-          - { os: ubuntu-latest, arch: armv7l, target: armv7 }
-          - { os: ubuntu-latest, arch: ppc64le, target: ppc64le }
-          - { os: ubuntu-latest, arch: s390x, target: s390x }
+          - { os: ubuntu-latest, arch: x86_64, target: x86_64, container: "" }
+          - { os: ubuntu-24.04-arm, arch: aarch64, target: aarch64, container: "" }
+          - { os: ubuntu-latest, arch: i686, target: x86, container: ghcr.io/rust-cross/manylinux2014-cross:i686 }
+          - { os: ubuntu-latest, arch: armv7l, target: armv7, container: "" }
+          - { os: ubuntu-latest, arch: ppc64le, target: ppc64le, container: "" }
+          - { os: ubuntu-latest, arch: s390x, target: s390x, container: "" }
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -58,6 +61,7 @@ jobs:
         target: ${{ matrix.target }}
         args: --release --out dist --strip
         manylinux: auto
+        container: ${{ matrix.container }}
         sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
     - uses: actions/upload-artifact@v4
       with:
