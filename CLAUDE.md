@@ -21,6 +21,15 @@ direction: `interscript-models` README.
   notes); once the publish goes through, a dispatch of `release.yml` on
   the tag publishes and adds the SBOM to that same release. A dispatch
   on a branch is a rehearsal that publishes nothing.
+  The release matrix is macOS universal2, manylinux2014
+  x86_64/aarch64/armv7l/i686/ppc64le/s390x, musllinux_1_2
+  x86_64/aarch64/armv7l/i686, and Windows win32/win_amd64/win_arm64 plus
+  the sdist; it landed after the v0.3.0 tag, whose run built the earlier
+  seven wheels. A tag run uses the workflow at the tag's commit, so the
+  full matrix first ships with the next tag. Cross-built arches are
+  smoked under QEMU; wasmtime has native builds only for x86_64 and
+  aarch64 (its pure-Python wheel installs everywhere and refuses the
+  other arches at import — the native engine is the default).
 - Maps that need vocalized input dispatch to a crystal through the
   optional phonological layer (`secryst` stdlib function); an engine
   without it cannot execute maps that declare a vocalization step.
