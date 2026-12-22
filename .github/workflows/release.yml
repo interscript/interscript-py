@@ -5,9 +5,16 @@ name: Release
 #
 # The native engine is compiled into the package (maturin is the build
 # backend), so a release is one abi3 wheel per platform — every CPython
-# >= 3.10 installs the same wheel — plus the source distribution. Every
-# wheel is smoked on its own platform, at both ends of that range, before
-# anything is published.
+# >= 3.10 installs the same wheel — plus the source distribution:
+#
+#   macOS:         universal2 (x86_64 + arm64 in one wheel)
+#   manylinux2014: x86_64, aarch64, armv7l, i686, ppc64le, s390x
+#   musllinux_1_2: x86_64, aarch64, armv7l, i686
+#   Windows:       win32, win_amd64, win_arm64
+#
+# Every wheel is smoked on its own platform before anything is published
+# — the manylinux x86_64 wheel at both ends of the CPython range (3.10
+# and 3.15), the cross-built arches under QEMU, musllinux inside Alpine.
 #
 # A dispatch on a tag is the same release, run by hand. A dispatch on a
 # branch is a rehearsal of all of the above and publishes nothing.
@@ -22,9 +29,13 @@ permissions:
   contents: read
 
 jobs:
-  # One wheel per platform: maturin-action compiles — inside the manylinux
-  # image where the tag needs it, on the runner otherwise — and names each
-  # wheel with the oldest platform tag it is compatible with.
+  # One wheel per target: maturin-action compiles — inside the manylinux
+  # or musllinux image where the tag needs it, on the runner otherwise —
+  # and names each wheel with the oldest platform tag it is compatible
+  # with. i686 builds in the rust-cross image rather than the pypa
+  # manylinux2014_i686 one: the libatomic install maturin-action runs for
+  # i686 goes through apt there, not through that image's dead CentOS-7
+  # yum repos.
   linux:
     name: Wheel (manylinux-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
@@ -32,8 +43,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, arch: x86_64, target: x86_64 }
-          - { os: ubuntu-24.04-arm, arch: aarch64, target: aarch64 }
+          - { os: ubuntu-latest, arch: x86_64, target: x86_64, container: "" }
+          - { os: ubuntu-24.04-arm, arch: aarch64, target: aarch64, container: "" }
+          - { os: ubuntu-latest, arch: i686, target: x86, container: ghcr.io/rust-cross/manylinux2014-cross:i686 }
+          - { os: ubuntu-latest, arch: armv7l, target: armv7, container: "" }
+          - { os: ubuntu-latest, arch: ppc64le, target: ppc64le, container: "" }
+          - { os: ubuntu-latest, arch: s390x, target: s390x, container: "" }
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -46,6 +61,7 @@ jobs:
         target: ${{ matrix.target }}
         args: --release --out dist --strip
         manylinux: auto
+        container: ${{ matrix.container }}
         sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
     - uses: actions/upload-artifact@v4
       with:
@@ -62,6 +78,8 @@ jobs:
         include:
           - { os: ubuntu-latest, arch: x86_64, target: x86_64 }
           - { os: ubuntu-24.04-arm, arch: aarch64, target: aarch64 }
+          - { os: ubuntu-latest, arch: i686, target: x86 }
+          - { os: ubuntu-latest, arch: armv7l, target: armv7 }
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -82,19 +100,42 @@ jobs:
         if-no-files-found: error
 
   macos:
-    name: Wheel (macos-${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-15-intel, arch: x86_64, target: x86_64 }
-          - { os: macos-latest, arch: aarch64, target: aarch64 }
+    name: Wheel (macos-universal2)
+    runs-on: macos-latest
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Build the wheel
+      uses: PyO3/maturin-action@v1
+      with:
+        target: universal2
+        args: --release --out dist --strip
+        sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wheel-macos-universal2
+        path: dist
+        if-no-files-found: error
+
+  windows:
+    name: Wheel (windows-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, arch: x86, target: x86, python_arch: x86 }
+          - { os: windows-latest, arch: x86_64, target: x64, python_arch: x64 }
+          - { os: windows-11-arm, arch: arm64, target: aarch64, python_arch: arm64 }
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        architecture: ${{ matrix.python_arch }}
     - uses: dtolnay/rust-toolchain@stable
     - name: Build the wheel
       uses: PyO3/maturin-action@v1
@@ -104,28 +145,7 @@ jobs:
         sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
     - uses: actions/upload-artifact@v4
       with:
-        name: wheel-macos-${{ matrix.arch }}
-        path: dist
-        if-no-files-found: error
-
-  windows:
-    name: Wheel (windows-x86_64)
-    runs-on: windows-latest
-    steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
-      with:
-        python-version: "3.12"
-    - uses: dtolnay/rust-toolchain@stable
-    - name: Build the wheel
-      uses: PyO3/maturin-action@v1
-      with:
-        target: x64
-        args: --release --out dist --strip
-        sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    - uses: actions/upload-artifact@v4
-      with:
-        name: wheel-windows-x86_64
+        name: wheel-windows-${{ matrix.arch }}
         path: dist
         if-no-files-found: error
 
@@ -150,8 +170,9 @@ jobs:
   # The wheel of each platform, installed, on that platform: the native
   # engine is in it and it converts. CPython 3.10 is the floor the wheels
   # are built against (abi3-py310) and 3.15 the newest release — the same
-  # wheel serves both, which is the point of the stable ABI. musllinux is
-  # smoked inside Alpine, the only place it runs.
+  # wheel serves both, which is the point of the stable ABI. The universal2
+  # wheel is smoked on both macOS architectures, win32 on a 32-bit
+  # interpreter, musllinux inside Alpine, the only place it runs.
   smoke:
     name: Wheel smoke (${{ matrix.label }})
     needs: [linux, musllinux, macos, windows]
@@ -163,12 +184,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, python: "3.10", label: manylinux-x86_64, wheel: "interscript-*manylinux*x86_64*.whl" }
-          - { os: ubuntu-latest, python: "3.15", label: manylinux-x86_64-cpython315, wheel: "interscript-*manylinux*x86_64*.whl" }
-          - { os: ubuntu-24.04-arm, python: "3.12", label: manylinux-aarch64, wheel: "interscript-*manylinux*aarch64*.whl" }
-          - { os: macos-15-intel, python: "3.12", label: macos-x86_64, wheel: "interscript-*macosx*x86_64*.whl" }
-          - { os: macos-latest, python: "3.12", label: macos-aarch64, wheel: "interscript-*macosx*arm64*.whl" }
-          - { os: windows-latest, python: "3.12", label: windows-x86_64, wheel: "interscript-*win_amd64*.whl" }
+          - { os: ubuntu-latest, python: "3.10", label: manylinux-x86_64, wheel: "interscript-*manylinux*x86_64*.whl", python_arch: host }
+          - { os: ubuntu-latest, python: "3.15", label: manylinux-x86_64-cpython315, wheel: "interscript-*manylinux*x86_64*.whl", python_arch: host }
+          - { os: ubuntu-24.04-arm, python: "3.12", label: manylinux-aarch64, wheel: "interscript-*manylinux*aarch64*.whl", python_arch: host }
+          - { os: macos-15-intel, python: "3.12", label: macos-x86_64, wheel: "interscript-*macosx*universal2*.whl", python_arch: host }
+          - { os: macos-latest, python: "3.12", label: macos-arm64, wheel: "interscript-*macosx*universal2*.whl", python_arch: host }
+          - { os: windows-latest, python: "3.12", label: windows-x86_64, wheel: "interscript-*win_amd64*.whl", python_arch: x64 }
+          - { os: windows-latest, python: "3.12", label: windows-x86, wheel: "interscript-*win32*.whl", python_arch: x86 }
+          - { os: windows-11-arm, python: "3.12", label: windows-arm64, wheel: "interscript-*win_arm64*.whl", python_arch: arm64 }
     steps:
     - uses: actions/checkout@v4
     - uses: actions/checkout@v4
@@ -176,8 +199,14 @@ jobs:
         repository: interscript/maps
         path: maps
     - uses: actions/setup-python@v5
+      if: matrix.python_arch == 'host'
       with:
         python-version: ${{ matrix.python }}
+    - uses: actions/setup-python@v5
+      if: matrix.python_arch != 'host'
+      with:
+        python-version: ${{ matrix.python }}
+        architecture: ${{ matrix.python_arch }}
     - uses: actions/download-artifact@v4
       with:
         path: dist
@@ -189,9 +218,15 @@ jobs:
       run: python tools/wheel_smoke.py "${{ github.workspace }}/maps/maps"
 
   smoke-musl:
-    name: Wheel smoke (musllinux-x86_64)
+    name: Wheel smoke (musllinux-${{ matrix.arch }})
     needs: [musllinux]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
     steps:
     - uses: actions/checkout@v4
     - uses: actions/checkout@v4
@@ -201,19 +236,59 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         path: dist
-        pattern: wheel-musllinux-x86_64
+        pattern: wheel-musllinux-${{ matrix.arch }}
         merge-multiple: true
     - name: Smoke inside Alpine
       run: |
         docker run --rm -v "$PWD:/work" -w /work python:3.12-alpine sh -c '
-          pip install dist/interscript-*musllinux*x86_64*.whl &&
+          pip install dist/*.whl &&
+          python tools/wheel_smoke.py maps/maps'
+
+  # The arches no GitHub-hosted runner has: the same smoke under QEMU, in
+  # a plain Python container of the right platform. `--no-deps` keeps the
+  # smoke hermetic: dependency resolution is exercised by the native-runner
+  # smokes above (wasmtime resolves everywhere through its pure-Python
+  # wheel), and the emulated i386 glibc container cannot resolve DNS on
+  # the runner. What is smoked is the native engine — the one the wheel
+  # carries, and the default.
+  smoke-cross:
+    name: Wheel smoke (${{ matrix.label }}, qemu)
+    needs: [linux, musllinux]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: manylinux-i686, platform: linux/386, image: python:3.12-slim, artifact: wheel-manylinux-i686 }
+          - { label: manylinux-armv7l, platform: linux/arm/v7, image: python:3.12-slim, artifact: wheel-manylinux-armv7l }
+          - { label: manylinux-ppc64le, platform: linux/ppc64le, image: python:3.12-slim, artifact: wheel-manylinux-ppc64le }
+          - { label: manylinux-s390x, platform: linux/s390x, image: python:3.12-slim, artifact: wheel-manylinux-s390x }
+          - { label: musllinux-i686, platform: linux/386, image: python:3.12-alpine, artifact: wheel-musllinux-i686 }
+          - { label: musllinux-armv7l, platform: linux/arm/v7, image: python:3.12-alpine, artifact: wheel-musllinux-armv7l }
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        repository: interscript/maps
+        path: maps
+    - uses: docker/setup-qemu-action@v3
+      with:
+        platforms: all
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ matrix.artifact }}
+        path: dist
+    - name: Smoke inside ${{ matrix.image }} (${{ matrix.platform }})
+      run: |
+        docker run --rm --platform ${{ matrix.platform }} -v "$PWD:/work" -w /work ${{ matrix.image }} sh -c '
+          pip install --no-deps dist/*.whl &&
           python tools/wheel_smoke.py maps/maps'
 
   release:
     name: Release
     runs-on: ubuntu-latest
     # Nothing is published before every wheel passed its smoke.
-    needs: [smoke, smoke-musl, sdist]
+    needs: [smoke, smoke-musl, smoke-cross, sdist]
     permissions:
       id-token: write
       contents: write

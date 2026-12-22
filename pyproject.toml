@@ -29,8 +29,14 @@ classifiers = [
 # Verified at both ends of the range — 25.0.0 and 51.0.0 — on the hermetic
 # host suite and the rs golden capture; the C-ABI host uses only the stable
 # surface (Store/Module/Linker/FuncType/Caller/Memory). Wheels cover every
-# platform of the release matrix (manylinux x86_64/aarch64, musllinux, macOS,
-# Windows; one abi3 wheel per platform, CPython >=3.10).
+# platform of the release matrix (manylinux2014
+# x86_64/aarch64/armv7l/i686/ppc64le/s390x, musllinux_1_2
+# x86_64/aarch64/armv7l/i686, macOS universal2, Windows
+# win32/win_amd64/win_arm64; one abi3 wheel per platform, CPython >=3.10).
+# wasmtime's native builds cover x86_64 and aarch64 only: its pure-Python
+# wheel installs everywhere and refuses the other arches at import, so the
+# wasm engine is unavailable there and the native engine — the default —
+# serves.
 dependencies = ["wasmtime>=25,<52"]
 
 [project.urls]
