@@ -36,11 +36,11 @@ https://www.interscript.org[our site].
 pip install interscript
 ----
 
-NOTE: 0.3.0 is not on PyPI yet — the PyPI trusted publisher is being
+NOTE: 0.3.1 is not on PyPI yet — the PyPI trusted publisher is being
 re-registered to this repository, and until then `pip install
 interscript` resolves to the old 0.1.0. Install a release asset for
 your platform from
-https://github.com/interscript/interscript-py/releases/tag/v0.3.0[the v0.3.0 release]
+https://github.com/interscript/interscript-py/releases/tag/v0.3.1[the v0.3.1 release]
 meanwhile.
 
 A release is one abi3 wheel per platform — manylinux2014
