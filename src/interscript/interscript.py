@@ -34,8 +34,8 @@ from .errors import EngineError
 from .loader import LoadedMap, MapLoader, library_dirs, list_sources, locate
 
 __all__ = [
-    "add_load_path", "default_engine", "map_exist", "map_list", "load_map",
-    "unload_map", "transliterate", "detect", "ExecutionError",
+    "map_exist", "map_list", "load_map", "unload_map", "transliterate",
+    "detect", "ExecutionError",
 ]
 
 #: An engine failure — a map that does not parse or build, an unknown

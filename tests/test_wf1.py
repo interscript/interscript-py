@@ -263,9 +263,12 @@ def test_rababa_funcall_is_a_named_load_error():
 @corpus
 def test_full_corpus_loads():
     """Every corpus map that a runtime can build loads through the
-    facade — all but the one rababa map (457 files, 456 load)."""
+    facade — all but the one rababa map (459 files at the time of
+    writing)."""
     files = sorted(MAPS.glob("*.isc"))
-    assert len(files) == 457
+    # The corpus only grows: a floor guards a shrunken checkout without
+    # pinning every new map.
+    assert len(files) >= 457
     failed = []
     for path in files:
         try:
