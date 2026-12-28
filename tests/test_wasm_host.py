@@ -70,7 +70,7 @@ def test_module_instantiates_with_the_import_object(engine):
     assert sorted(d.split(" ", 1)[0] for d in engine.imports) == sorted(_recorded("imports"))
     assert set(EXPORTS) <= set(engine._x)
     assert engine.version == _recorded("crate")[0].split()[-1]
-    assert engine.version == "0.4.3"
+    assert engine.version == "0.4.5"
     assert engine.map_count() == 0
     assert engine.has_map("x") is False
     assert engine.map_names() == []
