@@ -216,6 +216,26 @@ impl Engine {
             .map_err(to_py)
     }
 
+    /// ``Interscript.transliterate_each``: every combination of the
+    /// to-side ``any(...)`` alternatives, in the engine's enumeration
+    /// order (the first choice varies slowest).
+    #[pyo3(signature = (name, text, language = None))]
+    fn transliterate_each(
+        &self,
+        name: &str,
+        text: &str,
+        language: Option<&str>,
+    ) -> PyResult<Vec<String>> {
+        let mut out = Vec::new();
+        self.0
+            .borrow()
+            .transliterate_each_stage(name, "main", text, language, &mut |s| {
+                out.push(s.to_string())
+            })
+            .map_err(to_py)?;
+        Ok(out)
+    }
+
     /// The map's own embedded tests: ``{passed, failed, failures}``.
     fn run_map_tests(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyDict>> {
         let report = self.0.borrow().run_tests(name).map_err(to_py)?;

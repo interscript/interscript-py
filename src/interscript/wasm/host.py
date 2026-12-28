@@ -475,6 +475,14 @@ class WasmEngine:
             self._free(np, nn)
             self._free(tp, tn)
 
+    def transliterate_each(self, name: str, text: str, language: str | None = None) -> list[str]:
+        """Not exposed by the wasm engine: its C ABI has no alternatives
+        enumeration (use the native engine)."""
+        raise WasmEngineError(
+            "transliterate_each is not exposed by the wasm engine "
+            "(its C ABI has no alternatives enumeration); use the native engine"
+        )
+
     def transliterate_stage(self, name: str, stage: str, text: str, language: str | None = None) -> str:
         """Run one named stage of ``name``."""
         np, nn = self._put(name.encode("utf-8"))
