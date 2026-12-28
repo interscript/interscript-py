@@ -35,7 +35,7 @@ from .loader import LoadedMap, MapLoader, library_dirs, list_sources, locate
 
 __all__ = [
     "map_exist", "map_list", "load_map", "unload_map", "transliterate",
-    "detect", "ExecutionError",
+    "transliterate_each", "reverse_name", "detect", "ExecutionError",
 ]
 
 #: An engine failure — a map that does not parse or build, an unknown
@@ -122,6 +122,34 @@ def _native_loader() -> MapLoader:
         return MapLoader(NativeEngine(), lambda: _load_paths)
 
     return _thread_loader("native", build)
+
+
+def reverse_name(name: str) -> str:
+    """``Document.reverse_name``: the reversed map id — a standard id
+    (four or more dash parts) swaps its source/target script pair;
+    otherwise the ``-reverse`` suffix is stripped or appended."""
+    parts = name.split("-")
+    if len(parts) >= 4:
+        parts[2], parts[3] = parts[3], parts[2]
+        swapped = "-".join(parts)
+        if swapped != name:
+            return swapped
+    stripped = name.replace("-reverse", "")
+    if stripped != name:
+        return stripped
+    return f"{name}-reverse"
+
+
+def transliterate_each(
+    map_name: str, text: str, language: str | None = None, engine: str | None = None
+) -> list[str]:
+    """``Interscript.transliterate_each``: every combination of the
+    ``any(...)`` alternatives on the ``to`` sides, in enumeration order
+    (the first choice varies slowest). The native engine only — the wasm
+    engine's ABI exposes no alternatives enumeration."""
+    loader = _resolve_loader(engine)
+    loader.load(map_name)
+    return loader.engine.transliterate_each(map_name, text, language)
 
 
 def _resolve_loader(engine: str | None) -> MapLoader:
@@ -285,6 +313,14 @@ def transliterate(
     _select_engine(engine)
     if map_exist(id):
         return load_map(id).transliterate(text, language=language)
+    # `DSL.parse` parity: an id that names no map file may be the reversed
+    # name of a map on the load path — the engine builds the reversed
+    # document when asked for that id.
+    rev = reverse_name(id)
+    if rev != id and map_exist(rev):
+        loader = _resolve_loader(engine)
+        loader.load(rev)
+        return loader.engine.transliterate(id, text, language)
     try:
         from interscript.ml import Model, PlaneModel
         from interscript.ml.registry import RegistryError, load_index, resolve

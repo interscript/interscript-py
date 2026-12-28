@@ -146,6 +146,12 @@ class NativeEngine:
         """Run one named stage of ``name``."""
         return self._run("transliterate_stage", name, stage, text, language)
 
+    def transliterate_each(self, name: str, text: str, language: str | None = None) -> list[str]:
+        """``Interscript.transliterate_each``: every combination of the
+        to-side ``any(...)`` alternatives, in the engine's enumeration
+        order (the first choice varies slowest)."""
+        return list(self._run("transliterate_each", name, text, language))
+
     def run_map_tests(self, name: str) -> dict[str, Any]:
         """The map's own embedded tests: ``{passed, failed, failures}``."""
         return self._run("run_map_tests", name)

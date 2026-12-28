@@ -81,6 +81,15 @@ activating the matching `when`-guarded rules (inert without a declared
 selection); `engine:` picks the engine for the call (`"native"`, the
 default, or `"wasm"`); `engine="re"`, the removed regex executor, raises
 naming the removal
+- `transliterate_each(name, text, language=None, engine=None)` — the
+  `to`-side `any(...)` enumeration (`Interscript.transliterate_each`
+  parity): every combination, the first choice varying slowest; the
+  native engine only (the wasm engine's ABI has no alternatives
+  enumeration)
+- `reverse_name(name)` — `Document.reverse_name`: the reversed map id
+  (a standard id swaps its source/target script pair; otherwise the
+  `-reverse` suffix toggles). `transliterate` routes such an id to the
+  reversed document of the forward map on the load path
 - `detect(source, destination, map_pattern=None, multiple=False, engine=None)` —
   `Interscript.detect` parity: run every map on the load path (filtered by
   `map_pattern`, `*` the only wildcard) over `source`, rank by Levenshtein
