@@ -17,8 +17,8 @@ and no Python transliteration logic behind it.
 | | |
 | --- | --- |
 | source repository | `https://github.com/interscript/interscript-rs` |
-| crate version (`interscript._native.version()`) | `0.4.3` |
-| source commit | `6b346e5` (the `Release 0.4.3` commit the crate was published from) |
+| crate version (`interscript._native.version()`) | `0.4.5` |
+| source commit | `6b9ccc1` (the `release: bump to 0.4.5` commit the crate was published from) |
 | engine features | none (`default-features = false`, as the wasm module builds it) |
 | engine dependencies | the engine's own `Cargo.lock` at that commit (`python tools/native_lock_check.py`) |
 | declared in | `Cargo.toml` (the repository root), locked in `Cargo.lock` |
@@ -27,11 +27,12 @@ and no Python transliteration logic behind it.
 `tests/test_native_provenance.py` pins the version named here to the one in
 the manifest, so the two cannot drift apart unnoticed.
 
-## Why 0.4.3
+## Why 0.4.5
 
 0.4.2 predates the engine API this binding calls (`Engine::info`/`MapInfo`);
-0.4.3 is the first release that carries it. An engine bump is a version
-change here, a reseed, a parity run — never a `cargo update`.
+0.4.4 adds the detector and the reversed-name lookup; 0.4.5 adds
+`transliterate_each` and the rule-sequence perf line. An engine bump is a
+version change here, a reseed, a parity run — never a `cargo update`.
 
 ## Why the lock is seeded, not resolved
 

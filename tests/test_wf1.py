@@ -245,14 +245,15 @@ def test_maps_with_use_lines_pass_their_own_tests():
 
 
 @corpus
-def test_rababa_funcall_is_a_named_load_error():
-    """var-ara-Arab-Arab-rababa calls the rababa crystal: a clean
-    Unsupported in every runtime, named at load (the regex executor
-    named it at execution). The corpus's one map no runtime can build."""
+def test_rababa_funcall_is_unsupported_with_this_engines_build():
+    """var-ara-Arab-Arab-rababa calls the rababa funcall. The native engine
+    (0.4.5) loads the map — the funcall is recognised — and raises the
+    named Unsupported at run (this build carries no ml feature); the
+    vendored wasm engine (crate 0.4.2) refuses it at load."""
     interscript.add_load_path(str(MAPS))
-    # Through the facade: whichever engine serves raises the shared base.
     with pytest.raises(EngineError, match="rababa"):
-        interscript.load_map("var-ara-Arab-Arab-rababa")
+        loaded = interscript.load_map("var-ara-Arab-Arab-rababa")
+        loaded.transliterate("قطر")
 
 
 # ---------------------------------------------------------------------------
@@ -262,9 +263,9 @@ def test_rababa_funcall_is_a_named_load_error():
 
 @corpus
 def test_full_corpus_loads():
-    """Every corpus map that a runtime can build loads through the
-    facade — all but the one rababa map (459 files at the time of
-    writing)."""
+    """Every corpus map loads through the facade (459 files at the time
+    of writing; the rababa funcall is recognised since engine 0.4.5 and
+    fails only when run — pinned above)."""
     files = sorted(MAPS.glob("*.isc"))
     # The corpus only grows: a floor guards a shrunken checkout without
     # pinning every new map.
@@ -275,8 +276,11 @@ def test_full_corpus_loads():
             interscript.load_map(path.stem)
         except EngineError as e:
             failed.append(f"{path.stem}: {e.message}")
-    # The one map no runtime can build is the rababa funcall; nothing else.
-    assert len(failed) == 1 and "rababa" in failed[0], failed
+    # Only the rababa funcall map may fail to load: the native engine
+    # (0.4.5) recognises the funcall at load and fails at run (pinned
+    # above); the vendored wasm engine (crate 0.4.2) refuses it at load.
+    assert len(failed) <= 1, failed
+    assert all(f.startswith("var-ara-Arab-Arab-rababa:") for f in failed), failed
 
 
 corpus_and_golden = pytest.mark.skipif(
