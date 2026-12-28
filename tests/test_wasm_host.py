@@ -441,7 +441,7 @@ def test_facade_selects_the_engine(corpus, monkeypatch):
     # `ExecutionError` stayed as the alias.
     assert set(interscript.__all__) == {
         "add_load_path", "map_exist", "map_list", "load_map", "transliterate",
-        "ExecutionError",
+        "detect", "ExecutionError",
     }
     assert json.loads(json.dumps(default.info))["name"] == "m-dep"
 

@@ -2,7 +2,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from .interscript import (
-    add_load_path, map_exist, map_list, load_map, transliterate,
+    add_load_path, map_exist, map_list, load_map, transliterate, detect,
     ExecutionError,
 )
 
@@ -14,5 +14,5 @@ except PackageNotFoundError:  # pragma: no cover - the sources without an instal
     __version__ = "0.0.0"
 __all__ = [
     "add_load_path", "map_exist", "map_list", "load_map", "transliterate",
-    "ExecutionError",
+    "detect", "ExecutionError",
 ]

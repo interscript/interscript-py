@@ -81,6 +81,12 @@ activating the matching `when`-guarded rules (inert without a declared
 selection); `engine:` picks the engine for the call (`"native"`, the
 default, or `"wasm"`); `engine="re"`, the removed regex executor, raises
 naming the removal
+- `detect(source, destination, map_pattern=None, multiple=False, engine=None)` —
+  `Interscript.detect` parity: run every map on the load path (filtered by
+  `map_pattern`, `*` the only wildcard) over `source`, rank by Levenshtein
+  distance to `destination`, skipping maps that fail to load or run;
+  `multiple=True` returns the full `{map: distance}` ranking (ascending
+  distance, then map name), else the best map's name (`None` when none ran)
 - `ExecutionError` — the name the removed executor's error class had,
 kept as an alias of `interscript.errors.EngineError`; `interscript.Engine`
 and `interscript.parse_file` went with the executor
