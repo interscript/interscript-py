@@ -106,8 +106,11 @@ def test_errors_are_typed_with_the_engine_text(engine):
         engine.load_map("broken", BROKEN)
     assert info.value.kind == "parse"
     assert "parse failed in broken at offset" in info.value.message
+    # The rababa funcall is recognised at load (engine 0.4.5); running it
+    # needs the ml feature this build does not carry.
+    engine.load_map("rababa", FUNCALL)
     with pytest.raises(NativeEngineError) as info:
-        engine.load_map("rababa", FUNCALL)
+        engine.transliterate("rababa", "x")
     assert info.value.kind == "unsupported"
     assert 'funcall "rababa"' in info.value.message
     # Every one of them is catchable through the engines' shared base.
