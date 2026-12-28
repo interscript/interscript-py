@@ -440,8 +440,8 @@ def test_facade_selects_the_engine(corpus, monkeypatch):
     # The facade's exports: the removed executor's names went with it,
     # `ExecutionError` stayed as the alias.
     assert set(interscript.__all__) == {
-        "add_load_path", "map_exist", "map_list", "load_map", "transliterate",
-        "ExecutionError",
+        "add_load_path", "default_engine", "map_exist", "map_list", "load_map",
+        "unload_map", "transliterate", "detect", "ExecutionError",
     }
     assert json.loads(json.dumps(default.info))["name"] == "m-dep"
 

@@ -34,8 +34,8 @@ from .errors import EngineError
 from .loader import LoadedMap, MapLoader, library_dirs, list_sources, locate
 
 __all__ = [
-    "map_exist", "map_list", "load_map", "unload_map", "transliterate",
-    "ExecutionError",
+    "add_load_path", "default_engine", "map_exist", "map_list", "load_map",
+    "unload_map", "transliterate", "detect", "ExecutionError",
 ]
 
 #: An engine failure — a map that does not parse or build, an unknown
@@ -122,6 +122,93 @@ def _native_loader() -> MapLoader:
         return MapLoader(NativeEngine(), lambda: _load_paths)
 
     return _thread_loader("native", build)
+
+
+def _resolve_loader(engine: str | None) -> MapLoader:
+    """The loader a call runs on: the engine selection of ``load_map``."""
+    kind = _select_engine(engine)
+    if kind == "native":
+        if native.available():
+            return _native_loader()
+        if engine is not None:
+            raise ImportError(_NATIVE_UNAVAILABLE)
+    return _wasm_loader()
+
+
+def _glob_matches(pattern: str, name: str) -> bool:
+    """``*`` is the only wildcard (the ``map_pattern`` of ``detect``)."""
+    pi = si = 0
+    star = -1
+    mark = 0
+    while si < len(name):
+        if pi < len(pattern) and pattern[pi] == "*":
+            star, mark, pi = pi, si, pi + 1
+        elif pi < len(pattern) and pattern[pi] == name[si]:
+            pi += 1
+            si += 1
+        elif star != -1:
+            pi = star + 1
+            mark += 1
+            si = mark
+        else:
+            return False
+    while pi < len(pattern) and pattern[pi] == "*":
+        pi += 1
+    return pi == len(pattern)
+
+
+def _levenshtein(a: str, b: str) -> int:
+    """Edit distance over code points (insert / delete / substitute = 1)."""
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i] + [0] * len(b)
+        for j, cb in enumerate(b, 1):
+            curr[j] = min(
+                prev[j] + 1,
+                curr[j - 1] + 1,
+                prev[j - 1] + (0 if ca == cb else 1),
+            )
+        prev = curr
+    return prev[-1]
+
+
+def detect(
+    source: str,
+    destination: str,
+    map_pattern: str | None = None,
+    multiple: bool = False,
+    engine: str | None = None,
+) -> str | dict[str, int] | None:
+    """``Interscript.detect``: which map best explains ``source`` ->
+    ``destination``?
+
+    Every map on the load path (filtered by ``map_pattern``; ``*`` is
+    the only wildcard) is run over ``source`` and scored by Levenshtein
+    distance to ``destination``; a map that fails to load or execute is
+    skipped. Ranks ascending by distance, then map name. With
+    ``multiple`` the full ``{map: distance}`` ranking is returned; else
+    the best map's name (``None`` when no map ran)."""
+    loader = _resolve_loader(engine)
+    pattern = "*" if map_pattern is None else map_pattern
+    ranked: list[tuple[str, int]] = []
+    for name in map_list():
+        if not _glob_matches(pattern, name):
+            continue
+        try:
+            out = loader.load(name).transliterate(source)
+        except Exception:  # a bad map must not kill the ranking
+            continue
+        ranked.append((name, _levenshtein(out, destination)))
+    ranked.sort(key=lambda item: (item[1], item[0]))
+    if multiple:
+        return dict(ranked)
+    return ranked[0][0] if ranked else None
 
 
 def _dirs() -> list[Path]:
