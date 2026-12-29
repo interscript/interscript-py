@@ -51,7 +51,7 @@ jobs:
           - { os: ubuntu-latest, arch: s390x, target: s390x, container: "" }
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
     - uses: dtolnay/rust-toolchain@stable
@@ -82,7 +82,7 @@ jobs:
           - { os: ubuntu-latest, arch: armv7l, target: armv7 }
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
     - uses: dtolnay/rust-toolchain@stable
@@ -104,7 +104,7 @@ jobs:
     runs-on: macos-latest
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
     - uses: dtolnay/rust-toolchain@stable
@@ -132,7 +132,7 @@ jobs:
           - { os: windows-11-arm, arch: arm64, target: aarch64, python_arch: arm64 }
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
         architecture: ${{ matrix.python_arch }}
@@ -154,7 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
     - uses: PyO3/maturin-action@v1
@@ -198,11 +198,11 @@ jobs:
       with:
         repository: interscript/maps
         path: maps
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: matrix.python_arch == 'host'
       with:
         python-version: ${{ matrix.python }}
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: matrix.python_arch != 'host'
       with:
         python-version: ${{ matrix.python }}
@@ -299,7 +299,7 @@ jobs:
       with:
         repository: interscript/maps
         path: maps
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
     - uses: actions/download-artifact@v4
