@@ -37,7 +37,7 @@ classifiers = [
 # wheel installs everywhere and refuses the other arches at import, so the
 # wasm engine is unavailable there and the native engine — the default —
 # serves.
-dependencies = ["wasmtime>=25,<52"]
+dependencies = ["wasmtime>=51.0.0,<52"]
 
 [project.urls]
 Homepage = "https://www.interscript.org"
@@ -47,7 +47,7 @@ Issues = "https://github.com/interscript/interscript-py/issues"
 ml = ["numpy>=1.26", "pyyaml>=6.0", "onnxruntime>=1.17"]
 # Kept from the opt-in release so `interscript[wasm]` keeps resolving;
 # wasmtime is a core dependency now.
-wasm = ["wasmtime>=25,<52"]
+wasm = ["wasmtime>=51.0.0,<52"]
 dev = ["pytest>=7", "onnx>=1.16", "pyyaml>=6.0", "onnxruntime>=1.17"]
 
 [tool.maturin]
