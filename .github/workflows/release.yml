@@ -207,7 +207,7 @@ jobs:
       with:
         python-version: ${{ matrix.python }}
         architecture: ${{ matrix.python_arch }}
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         path: dist
         pattern: wheel-*
@@ -233,7 +233,7 @@ jobs:
       with:
         repository: interscript/maps
         path: maps
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         path: dist
         pattern: wheel-musllinux-${{ matrix.arch }}
@@ -274,7 +274,7 @@ jobs:
     - uses: docker/setup-qemu-action@v3
       with:
         platforms: all
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: ${{ matrix.artifact }}
         path: dist
@@ -302,12 +302,12 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         path: dist
         pattern: wheel-*
         merge-multiple: true
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         path: dist
         pattern: sdist
