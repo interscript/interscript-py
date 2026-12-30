@@ -191,6 +191,57 @@ the native engine is not built — and stays selectable per call
 share: it resolves a map and its dependency closure over the load path
 (`.isc`, then `.iml`; earlier directories shadow later ones).
 
+== Map-level ML: `rababa config:` capability matrix
+
+`rababa config: "<key>"` resolves `<key>` in two steps
+(interscript-models `SPEC.md` §6): a registered legacy config (`"200"`)
+runs the Rababa CBHG model; otherwise a key shaped like an IMF model id
+(`-`-separated, `[A-Za-z0-9._-]`) resolves through the models.yaml
+index (verified cache hit or sha256-verified download — never a bare
+URL) and runs the artifact's runtime: `kind: plane` zips through the
+plane K-pass model, IMF v1 zips through the IMF v1 greedy decode.
+
+Both map engines in this package are the interscript-rs engine compiled
+**without** its `ml` feature (`default-features = false` in
+`Cargo.toml`): ONNX Runtime is not linked into either engine, so the map
+path cannot run the funcall. The same models run in Python through the
+`interscript[ml]` layer, which resolves the same index and artifacts:
+
+[source,python]
+----
+import interscript
+
+# the ML surface: a model id runs the same artifact a funcall would name
+interscript.transliterate("ara-vocalized-small-int8static-2.1", "قطر")
+# or interscript.ml.Model.load(id).translate(text),
+#    interscript.ml.PlaneModel.from_zip(zip_bytes).translate(text)
+----
+
+[cols="2,3,3,2"]
+|===
+|path | `rababa config: "200"` | `rababa config: "<model-id>"` | reversed map (`rababa_reverse`)
+
+|native engine (default; crate built without `ml`)
+|map loads; running raises `NativeEngineError` (`kind="unsupported"`, `unsupported: funcall "rababa" needs ONNX Runtime (the ml feature; native builds only)`)
+|same `Unsupported`
+|runs — deterministic harakat stripping, no model
+
+|wasm engine (`engine="wasm"`; `engine_capi.wasm`, built without `ml`)
+|map loads; running raises `WasmEngineError` with the same message
+|same `Unsupported`
+|runs
+
+|Python ML layer (`interscript[ml]`)
+|not exposed — the legacy CBHG export is not an IMF artifact
+|yes — `interscript.transliterate("<model-id>", text)` or `interscript.ml.Model` / `PlaneModel`, any models.yaml id (plane or IMF v1)
+|not applicable (no map execution)
+|===
+
+The reversed map id runs in both engines without a model: with the
+corpus map on the load path,
+`interscript.transliterate("var-ara-Arab-Arab-rababa-reverse", "قِطْرَ")`
+returns the text with the harakat stripped.
+
 == The regex executor (removed)
 
 The package's first engine was an in-package regex executor (`engine.py`

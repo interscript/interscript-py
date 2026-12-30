@@ -66,3 +66,52 @@ def test_transliterate_map_id_still_uses_engine(tmp_path: Path) -> None:
     add_load_path(str(maps))
     out = transliterate("bgnpcgn-rus-cyrl-latn-2016", "Москва")
     assert isinstance(out, str) and out
+
+
+def test_transliterate_routes_plane_model_id_through_plane_runtime(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The model-id channel covers both artifact kinds a `rababa config:`
+    model id can name: the plane runtime (`kind: plane`) and the IMF v1
+    runtime (the case above)."""
+    import hashlib
+    import json
+    import zipfile
+
+    from tests_ml.test_plane import CLASSES, tiny_plane_graph
+
+    graph = tiny_plane_graph()
+    classes_json = json.dumps(CLASSES, ensure_ascii=False).encode("utf-8")
+    zip_path = tmp_path / "channel" / "plane.zip"
+    zip_path.parent.mkdir(parents=True)
+    meta = (
+        "id: plane-fixture-1.0\nprecision: fp32\nkind: plane\nk_passes: 2\n"
+        f"members:\n  plane.onnx: {hashlib.sha256(graph).hexdigest()}\n"
+        f"  classes.json: {hashlib.sha256(classes_json).hexdigest()}\n"
+    )
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("metadata.yaml", meta)
+        zf.writestr("plane.onnx", graph)
+        zf.writestr("classes.json", classes_json)
+    index = tmp_path / "models.yaml"
+    index.write_text(
+        yaml.safe_dump(
+            {
+                "version": 1,
+                "models": {
+                    "plane-fixture-1.0": {
+                        "task": "diacritization",
+                        "precision": "fp32",
+                        "kind": "plane",
+                        "filename": zip_path.name,
+                        "url": f"file://{zip_path}",
+                        "sha256": hashlib.sha256(zip_path.read_bytes()).hexdigest(),
+                        "size": zip_path.stat().st_size,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("INTERSCRIPT_ML_CACHE", str(tmp_path / "cache"))
+    assert transliterate("plane-fixture-1.0", "كتب", index_url=str(index)) == "كُتُبُ"
