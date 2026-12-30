@@ -4,7 +4,7 @@ Rebuild ONLY from the commit below, with the one build path of
 interscript-rs, and re-verify every field before replacing the module:
 
     git clone https://github.com/interscript/interscript-rs
-    cd interscript-rs && git checkout a679978784c11e3598c2a246405bf1d3b86d03b0
+    cd interscript-rs && git checkout eb109634c2e15944f146a9f122d2f3198e5dff6c
     tools/wasm/build.sh out            # rustc 1.98.0, wasm-opt 130
     cp out/capi/engine_capi.wasm <this directory>
     python -m pytest tests/test_wasm_provenance.py
@@ -16,15 +16,15 @@ on the rs golden capture over the maps release named.
 
 # The module
 repo: https://github.com/interscript/interscript-rs
-commit: a679978784c11e3598c2a246405bf1d3b86d03b0
-crate: interscript 0.4.7
+commit: eb109634c2e15944f146a9f122d2f3198e5dff6c
+crate: interscript 0.4.8
 artifact: capi/engine_capi.wasm
 build: tools/wasm/build.sh (cargo build --release --target wasm32-unknown-unknown --lib --no-default-features --features capi; wasm-opt -Oz)
 rustc: 1.98.0 (88d9e12ae 2026-08-18)
 wasm-opt: binaryen version 130
 built: 2026-12-30
-size: 2567593
-sha256: b7c41283000268ca9c2af633a6fe9640c7de695d8ea91a657c95b9beb8685796
+size: 2655723
+sha256: 3947e1e19fcbb80acdb965bb9a058192d36ef46190df478a73e1bb3d8a1dd807
 
 # The import object the host must satisfy (all wasm-bindgen runtime,
 # reached from the C exports: getRandomValues only, once per engine)
@@ -34,7 +34,7 @@ imports: __wbindgen_externref_xform__::__wbindgen_externref_table_set_null
 imports: __wbindgen_placeholder__::__wbg_getRandomValues_5d8c030b527203a6
 imports: __wbindgen_placeholder__::__wbindgen_describe
 imports: __wbindgen_placeholder__::__wbindgen_object_drop_ref
-exports: 20 (iscrs_*)
+exports: 21 (iscrs_*)
 
 # The parity record of THIS module over the rs golden capture
 # (interscript-rs tests/golden/isc-wf0.jsonl at the commit above) on the
@@ -42,5 +42,5 @@ exports: 20 (iscrs_*)
 wasmtime: 51.0.0 (also verified: 25.0.0)
 maps: interscript/maps main @ c68a979 (checkout, 459 files)
 golden: isc-wf0.jsonl (16322 rows, 453 maps)
-golden_deltas: 0 (wasm vs golden, full capture, 2026-12-30; the 200-row subset also 0)
-native_deltas: 0 (native vs golden, full capture, 2026-12-30)
+golden_deltas: 0 (wasm vs golden, full capture, 2026-12-31; the 200-row subset also 0)
+native_deltas: 0 (native vs golden, full capture, 2026-12-31)
