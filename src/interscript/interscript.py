@@ -145,8 +145,8 @@ def transliterate_each(
 ) -> list[str]:
     """``Interscript.transliterate_each``: every combination of the
     ``any(...)`` alternatives on the ``to`` sides, in enumeration order
-    (the first choice varies slowest). The native engine only — the wasm
-    engine's ABI exposes no alternatives enumeration."""
+    (the first choice varies slowest). Both engines enumerate: the native
+    engine's binding and the wasm C ABI (``iscrs_transliterate_each``)."""
     loader = _resolve_loader(engine)
     loader.load(map_name)
     return loader.engine.transliterate_each(map_name, text, language)

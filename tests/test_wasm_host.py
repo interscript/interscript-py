@@ -51,6 +51,19 @@ def _recorded(field: str) -> list[str]:
     ]
 
 
+EACH = '''system "T:capi-each:1" {
+stage main {
+  sub "X" any(["a", "b"])
+  sub "Y" any(["c", "d"])
+}
+}'''
+
+REVERSE = '''system "T:capi-rev-Cyrl-Latn:1" {
+stage main { sub "а" "a" }
+stage alt { sub "б" "b" }
+}'''
+
+
 @pytest.fixture(scope="module")
 def engine() -> WasmEngine:
     with WasmEngine() as e:
@@ -70,7 +83,7 @@ def test_module_instantiates_with_the_import_object(engine):
     assert sorted(d.split(" ", 1)[0] for d in engine.imports) == sorted(_recorded("imports"))
     assert set(EXPORTS) <= set(engine._x)
     assert engine.version == _recorded("crate")[0].split()[-1]
-    assert engine.version == "0.4.5"
+    assert engine.version == "0.4.7"
     assert engine.map_count() == 0
     assert engine.has_map("x") is False
     assert engine.map_names() == []
@@ -170,6 +183,47 @@ def test_language_and_stage_selection(engine):
     assert engine.transliterate_stage("wf1-lang", "second", "k", language="kur") == "k"
     with pytest.raises(WasmEngineError):
         engine.transliterate_stage("wf1-lang", "nope", "k")
+
+
+def test_transliterate_each_enumerates_in_ruby_order(engine):
+    """``iscrs_transliterate_each``: the to-side any() product, Ruby
+    order, a JSON array across the boundary; an undeclared language
+    selection is inert."""
+    engine.load_map("capi-each", EACH)
+    assert engine.transliterate_each("capi-each", "XY") == ["ac", "ad", "bc", "bd"]
+    # The first choice is the ordinary transliteration.
+    assert engine.transliterate("capi-each", "XY") == "ac"
+    assert engine.transliterate_each("capi-each", "XY", language="und") == ["ac", "ad", "bc", "bd"]
+    with pytest.raises(WasmEngineError) as info:
+        engine.transliterate_each("nope", "XY")
+    assert info.value.status == ISCRS_ERR_ENGINE
+    assert info.value.message == 'couldn\'t locate map "nope"'
+
+
+def test_transliterate_reverse_runs_the_document_reversed(engine):
+    """``iscrs_transliterate_reverse`` / ``_stage``: the loaded forward
+    map run reversed, a named stage with the full signature, and the
+    reverse-name lookup through the ordinary exports (DSL.parse parity)."""
+    engine.load_map("capi-rev-Cyrl-Latn-1", REVERSE)
+    assert engine.transliterate("capi-rev-Cyrl-Latn-1", "а") == "a"
+    # The reverse-name lookup through the ordinary exports.
+    assert engine.transliterate("capi-rev-Latn-Cyrl-1", "a") == "а"
+    assert engine.transliterate_reverse("capi-rev-Cyrl-Latn-1", "a") == "а"
+    assert engine.transliterate_reverse_stage("capi-rev-Cyrl-Latn-1", "alt", "b") == "б"
+    assert (
+        engine.transliterate_reverse_stage("capi-rev-Cyrl-Latn-1", "alt", "b", language="und") == "б"
+    )
+    # Reverse mode on the reversed code: resolve reverses the forward
+    # document, reverse mode reverses it back.
+    assert engine.transliterate_reverse("capi-rev-Latn-Cyrl-1", "а") == "a"
+    with pytest.raises(WasmEngineError) as info:
+        engine.transliterate_reverse("nope", "a")
+    assert info.value.status == ISCRS_ERR_ENGINE
+    assert info.value.message == 'couldn\'t locate map "nope"'
+    with pytest.raises(WasmEngineError) as info:
+        engine.transliterate_reverse_stage("capi-rev-Cyrl-Latn-1", "nope", "b")
+    assert info.value.status == ISCRS_ERR_ENGINE
+    assert 'stage "nope" not found' in info.value.message
 
 
 def test_run_map_tests(engine):
