@@ -58,4 +58,4 @@ def test_the_record_lists_the_import_object(record):
     assert len(imports) == 6, "the six wasm-bindgen runtime imports"
     assert sum("getRandomValues" in i for i in imports) == 1
     assert all(i.startswith(("__wbindgen_externref_xform__::", "__wbindgen_placeholder__::")) for i in imports)
-    assert record["exports"].startswith("17")
+    assert record["exports"].startswith("20")

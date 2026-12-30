@@ -251,3 +251,4 @@ def test_both_hosts_give_the_same_bytes(corpus: Path):
         assert b.run_tests() == a.run_tests()
         for text in ("aA 7", "aÉΣ 0123", "", "Éσ", "uu7"):
             assert b.transliterate(text) == a.transliterate(text)
+        assert engine.transliterate_each("m-dep", "aA 7") == wasm.transliterate_each("m-dep", "aA 7")

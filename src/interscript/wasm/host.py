@@ -96,6 +96,9 @@ EXPORTS = (
     "iscrs_transliterate",
     "iscrs_transliterate_lang",
     "iscrs_transliterate_stage",
+    "iscrs_transliterate_each",
+    "iscrs_transliterate_reverse",
+    "iscrs_transliterate_reverse_stage",
     "iscrs_map_count",
     "iscrs_has_map",
     "iscrs_map_names",
@@ -476,12 +479,21 @@ class WasmEngine:
             self._free(tp, tn)
 
     def transliterate_each(self, name: str, text: str, language: str | None = None) -> list[str]:
-        """Not exposed by the wasm engine: its C ABI has no alternatives
-        enumeration (use the native engine)."""
-        raise WasmEngineError(
-            "transliterate_each is not exposed by the wasm engine "
-            "(its C ABI has no alternatives enumeration); use the native engine"
-        )
+        """``Interscript.transliterate_each``: every combination of the
+        to-side ``any(...)`` alternatives, in the engine's enumeration
+        order (the first choice varies slowest) — stage ``main``; the
+        C-ABI returns a JSON array of strings."""
+        np, nn = self._put(name.encode("utf-8"))
+        sp, sn = self._put(b"main")
+        tp, tn = self._put(text.encode("utf-8"))
+        lp, ln = self._put(language.encode("utf-8") if language is not None else b"")
+        try:
+            return json.loads(
+                self._out("iscrs_transliterate_each", self._handle, np, nn, sp, sn, tp, tn, lp, ln)
+            )
+        finally:
+            for p, n in ((np, nn), (sp, sn), (tp, tn), (lp, ln)):
+                self._free(p, n)
 
     def transliterate_stage(self, name: str, stage: str, text: str, language: str | None = None) -> str:
         """Run one named stage of ``name``."""
@@ -491,6 +503,34 @@ class WasmEngine:
         lp, ln = self._put(language.encode("utf-8") if language is not None else b"")
         try:
             return self._out("iscrs_transliterate_stage", self._handle, np, nn, sp, sn, tp, tn, lp, ln)
+        finally:
+            for p, n in ((np, nn), (sp, sn), (tp, tn), (lp, ln)):
+                self._free(p, n)
+
+    def transliterate_reverse(self, name: str, text: str) -> str:
+        """``iscrs reverse`` on stage ``main``, no language selection: run
+        the loaded map's document reversed (``Document#reverse`` parity;
+        dependency documents reverse with it)."""
+        np, nn = self._put(name.encode("utf-8"))
+        tp, tn = self._put(text.encode("utf-8"))
+        try:
+            return self._out("iscrs_transliterate_reverse", self._handle, np, nn, tp, tn)
+        finally:
+            self._free(np, nn)
+            self._free(tp, tn)
+
+    def transliterate_reverse_stage(
+        self, name: str, stage: str, text: str, language: str | None = None
+    ) -> str:
+        """Run one named stage of ``name`` with its document reversed."""
+        np, nn = self._put(name.encode("utf-8"))
+        sp, sn = self._put(stage.encode("utf-8"))
+        tp, tn = self._put(text.encode("utf-8"))
+        lp, ln = self._put(language.encode("utf-8") if language is not None else b"")
+        try:
+            return self._out(
+                "iscrs_transliterate_reverse_stage", self._handle, np, nn, sp, sn, tp, tn, lp, ln
+            )
         finally:
             for p, n in ((np, nn), (sp, sn), (tp, tn), (lp, ln)):
                 self._free(p, n)
