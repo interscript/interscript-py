@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "interscript"
-version = "0.3.4"
+version = "0.3.5"
 authors = [
   { name="Ribose Inc.", email="open.source@ribose.com" },
   { name="Interscript contributors" },
