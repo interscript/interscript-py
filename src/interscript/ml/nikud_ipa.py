@@ -2,15 +2,29 @@
 
 Standard Israeli reading over letter x nikud-cluster pairs. Cluster
 order is the corpus convention (as written); shin/sin dots carry their
-own meaning. Documented limitations: no stress marks, no spoken-norm
-variation (that is the ReNikud audio-supervised territory), no teamim.
-Qamats-qatan is lexicon-resolved; overrides beat rules.
+own meaning. Rules are word-local: each Hebrew run in the input is
+phonemized as a standalone word, so a word-initial sheva is mobile, a
+word-final heh is silent and the qamats-qatan lexicon applies inside
+multi-word text (the word-level contract the unit tests pin).
+
+Documented limitations: no spoken-norm variation (that is the ReNikud
+audio-supervised territory), no teamim. Qamats-qatan is lexicon-resolved;
+overrides beat rules. Lexical stress is off by default; ``stress=True``
+adds the deterministic stress layer (hebrew_stress.py, v0).
 """
 
 from __future__ import annotations
 
+import re
+
+from interscript.ml import hebrew_stress
+
 NIKUD = set("ְֱֲֳִֵֶַָֹֺֻּֽֿׁׂ")
 DAGESH = "ּ"
+_HEBREW_LETTERS = "אבגדהוזחטיכלמנסעפצקרשתךםןףץ"
+_RUN_RE = re.compile(
+    "[" + "".join(sorted(set(_HEBREW_LETTERS) | NIKUD)) + "]+"
+)
 
 _LETTERS = {
     "א": "", "ב": "v", "בּ": "b", "ג": "g", "ד": "d", "ה": "h",
@@ -48,45 +62,54 @@ def _parse(text: str) -> list[tuple[str, str]]:
     return units
 
 
-def nikud_to_ipa(text: str) -> str:
-    if text in _LEXICON:
-        return _LEXICON[text]
+def _render_units(units: list[tuple[str, str]]) -> list[str]:
+    """Render one word's units to per-unit IPA segments (aligned 1:1)."""
     out: list[str] = []
-    units = _parse(text)
+    prev = ""  # last emitted segment (skipped matres do not reset it)
     for i, (letter, cluster) in enumerate(units):
         last = i == len(units) - 1
         vowels = "".join(_VOWELS.get(c, "") for c in cluster if c in _VOWELS)
 
         if letter == "\x00":  # leading marks: emit the vowel only
+            prev = vowels
             out.append(vowels)
             continue
 
         if letter == "ו" and cluster:
             if DAGESH in cluster:  # shuruk
+                prev = "u"
                 out.append("u")
                 continue
             if "ֹ" in cluster:  # holam on vav
+                prev = "o"
                 out.append("o")
                 continue
 
         if letter == "י":
-            prev = out[-1] if out else ""
             if "ִ" in cluster:
-                out.append("i" if prev and prev[-1] in _VOWEL_IPA else "ji")
+                seg = "i" if prev and prev[-1] in _VOWEL_IPA else "ji"
+                prev = seg
+                out.append(seg)
                 continue
             if not cluster and prev and prev[-1] in _VOWEL_IPA:
-                continue  # bare yod after a vowel: silent lengthener
+                # bare yod after a vowel: silent lengthener (keep alignment)
+                out.append("")
+                continue
             if "ֵ" in cluster:
-                out.append(vowels)  # yod as tsere-mater
+                prev = vowels  # yod as tsere-mater
+                out.append(vowels)
                 continue
 
         if letter in ("א", "ע"):
             # gutturals carry ʔ when vocalized (Israeli/TTS convention),
             # fully silent when bare
-            out.append("ʔ" + vowels if vowels else "")
+            seg = "ʔ" + vowels if vowels else ""
+            prev = seg
+            out.append(seg)
             continue
 
         if letter == "ה" and last:
+            prev = vowels
             out.append(vowels)  # final heh is silent
             continue
 
@@ -96,16 +119,49 @@ def nikud_to_ipa(text: str) -> str:
         else:
             base = _LETTERS.get(letter, "")
         if not base and letter not in _LETTERS and not cluster:
-            out.append(letter)  # non-Hebrew: pass through (spaces, punct)
+            prev = letter
+            out.append(letter)  # non-Hebrew: pass through
             continue
         if not vowels and "ְ" in cluster:
             # sheva: word-initial onset = ə, otherwise silent
             if not out and letter not in _FINAL_FORMS:
                 vowels = "ə"
-        out.append(base + vowels)
-    return "".join(out)
+        seg = base + vowels
+        prev = seg
+        out.append(seg)
+    return out
 
 
-def plane_to_ipa(model, text: str) -> str:
+def _render_run(run: str, stress: bool) -> str:
+    if run in _LEXICON:
+        ipa = _LEXICON[run]
+        if stress:
+            ipa = hebrew_stress.mark_stress(
+                ipa, hebrew_stress.lexicon_stress_from_end(run) or 1
+            )
+        return ipa
+    units = _parse(run)
+    segments = _render_units(units)
+    ipa = "".join(segments)
+    if stress:
+        ipa = hebrew_stress.apply_stress(ipa, run, units, segments)
+    return ipa
+
+
+def nikud_to_ipa(text: str, stress: bool = False) -> str:
+    """Pointed Hebrew -> IPA.  ``stress=True`` adds lexical stress marks."""
+    parts: list[str] = []
+    pos = 0
+    for match in _RUN_RE.finditer(text):
+        if match.start() > pos:
+            parts.append(text[pos:match.start()])
+        parts.append(_render_run(match.group(0), stress))
+        pos = match.end()
+    if pos < len(text):
+        parts.append(text[pos:])
+    return "".join(parts)
+
+
+def plane_to_ipa(model, text: str, stress: bool = False) -> str:
     """Chain a plane model's nikud restoration into the IPA rules."""
-    return nikud_to_ipa(model.translate(text))
+    return nikud_to_ipa(model.translate(text), stress=stress)
