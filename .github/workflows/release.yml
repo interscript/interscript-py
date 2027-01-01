@@ -331,7 +331,7 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/')
       uses: pypa/gh-action-pypi-publish@release/v1
     # Everything below runs AFTER a successful publish and must never
-    # gate it. Org supply-chain layer (SOTA-2027): every release ships a
+    # gate it. Org supply-chain layer: every release ships a
     # CycloneDX 1.6 JSON SBOM + sha256 sidecar (house sidecar pattern)
     # and build provenance attestations (gh attestation-compatible).
     - name: Emit CycloneDX SBOM (cyclonedx-py over the installed environment)
