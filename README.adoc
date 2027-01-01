@@ -350,7 +350,7 @@ review `git diff Cargo.lock`, and replay the whole capture
 
 == Direction
 
-Per-language SOTA rows land through the config-driven training spine in
+Per-language model rows land through the config-driven training spine in
 https://github.com/interscript/interscript-models[interscript-models]
 (a language is two YAML files; gates are machine-checkable). The
 implementable contracts are the ISC map language and the IMF v1 model
